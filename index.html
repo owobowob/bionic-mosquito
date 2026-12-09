@@ -3,9 +3,42 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#14141c" />
     <title>Bionic Mosquito</title>
   </head>
   <body>
+    <main class="game">
+      <header class="masthead">
+        <div>
+          <h1>Bionic Mosquito</h1>
+          <p>仿生蚊子模擬器</p>
+        </div>
+        <p id="level" class="level">第 1 關 · 1 名睡眠者</p>
+      </header>
+      <section class="stage" aria-label="遊戲區">
+        <canvas id="room" width="800" height="600" tabindex="0" aria-label="臥室模擬遊戲">
+          此遊戲需要支援 Canvas 2D 的瀏覽器。
+        </canvas>
+        <div class="overlay" id="overlay">
+          <div class="brief" aria-labelledby="overlay-title">
+            <svg class="emblem" viewBox="0 0 64 48" aria-hidden="true">
+              <path d="M31 24C10 8 3 11 9 23c3 6 12 6 22 3m2-2C54 8 61 11 55 23c-3 6-12 6-22 3" />
+              <path d="M32 10v5m0 22v6m-5-16-8 9m18-9 8 9m-20-14-7-5m21 5 7-5" />
+              <ellipse cx="32" cy="26" rx="5" ry="12" />
+            </svg>
+            <h2 id="overlay-title">點擊畫面啟動神經干擾模擬</h2>
+            <p id="overlay-copy">接近睡眠者、切換叮咬部位，並在拍打中存活，直到所有人的怒氣達到 100%。</p>
+            <button type="button" id="overlay-button">啟動模擬 <span aria-hidden="true">↗</span></button>
+          </div>
+        </div>
+      </section>
+      <footer class="controls" aria-label="操作方式">
+        <span><kbd>WASD</kbd> <kbd>↑ ↓ ← →</kbd> 移動</span>
+        <span><kbd>Space</kbd> 衝刺</span>
+        <span><kbd>E</kbd> 干擾／叮咬</span>
+        <span><kbd>R</kbd> 重來</span>
+      </footer>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
