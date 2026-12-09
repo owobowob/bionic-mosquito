@@ -1,52 +1,83 @@
 import { describe, expect, it } from 'vitest';
-import { HEARING, HUMAN } from '../src/config/constants';
-import { createHuman, getThreatProbabilities, observeHarassment, stepHuman } from '../src/core/HumanAI';
+import { FLIGHT, HEARING, HUMAN, ROOM } from '../src/config/constants';
+import { createHuman, getQuadrant, getThreatProbabilities, stepHuman } from '../src/core/HumanAI';
+import { distance } from '../src/core/MosquitoPhysics';
 
-const position = { x: 400, y: 300 };
-const quiet = { x: 0, y: 0 };
-const sleeper = () => createHuman('human', position);
+const center = { x: 400, y: 300 };
+const upperLeft = { x: 389, y: 286 };
+const sleeper = (seed = 1) => createHuman('human', center, seed);
 
 describe('human AI', () => {
-  it('learns an independent normalized posterior and aims at the likeliest part', () => {
-    const initial = sleeper();
-    let trained = initial;
-    for (let i = 0; i < 12; i++) trained = observeHarassment(trained, 'LEFT_ARM');
+  it('shares a halved hearing radius with slap reach and attacks while sleeping', () => {
+    expect(HEARING.maxDistance).toBe(110);
+    expect(HEARING.maxDistance).toBe(HUMAN.slapReachRadius);
+    const outside = { x: center.x + HEARING.maxDistance + 1, y: center.y };
+    expect(stepHuman(sleeper(), outside, 0.1).human).toMatchObject({ rage: 0, windUp: null });
+    const edge = { x: outside.x - 1, y: outside.y };
+    const started = stepHuman(sleeper(), edge, 0.1);
+    expect(started.human.phase).toBe('SLEEPING');
+    expect(started.human.windUp?.progress).toBe(0);
+    expect(started.actions).toEqual([]);
+  });
+
+  it('learns from dwell time and samples the trained quadrant more frequently', () => {
+    const trained = stepHuman(sleeper(), upperLeft, 2).human;
     const probabilities = getThreatProbabilities(trained);
-    expect(probabilities.LEFT_ARM).toBeGreaterThan(0.7);
+    expect(probabilities.TOP_LEFT).toBeGreaterThan(0.6);
     expect(Object.values(probabilities).reduce((sum, p) => sum + p, 0)).toBeCloseTo(1);
-    expect(getThreatProbabilities(initial).LEFT_ARM).toBe(0.25);
+    expect(getThreatProbabilities(sleeper()).TOP_LEFT).toBe(0.25);
 
-    const restless = stepHuman({ ...trained, rage: HUMAN.slappingThreshold }, quiet, 0.01);
-    expect(restless.human.phase).toBe('RESTLESS');
-    const result = stepHuman(restless.human, quiet, 2);
-    expect(result.human.phase).toBe('SLAPPING');
-    expect(result.actions[0]).toEqual({ type: 'SLAP', part: 'LEFT_ARM' });
-
-    let switched = result.human;
-    for (let i = 0; i < 13; i++) switched = observeHarassment(switched, 'LEGS');
-    expect(stepHuman(switched, quiet, 2).actions[0]).toEqual({ type: 'SLAP', part: 'LEGS' });
-  });
-
-  it('turns and slaps more often at higher rage', () => {
-    for (const [phase, lowRage, highRage, type] of [
-      ['RESTLESS', 30, 59, 'TURN'],
-      ['SLAPPING', 60, 95, 'SLAP'],
-    ] as const) {
-      const low = stepHuman({ ...sleeper(), phase, rage: lowRage }, quiet, 10);
-      const high = stepHuman({ ...sleeper(), phase, rage: highRage }, quiet, 10);
-      expect(low.actions.length).toBeGreaterThan(0);
-      expect(low.actions.every((action) => action.type === type)).toBe(true);
-      expect(high.actions.length).toBeGreaterThan(low.actions.length);
+    let trainedSelections = 0;
+    let initialSelections = 0;
+    for (let i = 0; i < 512; i++) {
+      const initial = sleeper(Math.imul(i, 2654435761) >>> 0);
+      const base = stepHuman(initial, upperLeft, 0.01).human.windUp!;
+      const sample = stepHuman({ ...initial, threatWeights: trained.threatWeights }, upperLeft, 0.01).human.windUp!;
+      expect(getQuadrant(center, sample.center)).toBe(sample.quadrant);
+      expect(distance(center, sample.center) + sample.radius).toBeLessThanOrEqual(HUMAN.slapReachRadius + 1e-10);
+      initialSelections += Number(base.quadrant === 'TOP_LEFT');
+      trainedSelections += Number(sample.quadrant === 'TOP_LEFT');
     }
+    expect(initialSelections / 512).toBeCloseTo(0.25, 1);
+    expect(trainedSelections / 512).toBeCloseTo(probabilities.TOP_LEFT, 1);
   });
 
-  it('accumulates rage faster nearby and applies extra rage for a successful bite', () => {
-    const adjacent = stepHuman(sleeper(), position, 1).human;
-    const farther = stepHuman(sleeper(), { x: position.x + HEARING.maxDistance / 2, y: position.y }, 1).human;
-    expect(adjacent.rage).toBeGreaterThan(farther.rage);
-    expect(farther.rage).toBeGreaterThan(0);
-    expect(observeHarassment(sleeper(), 'HEAD', true).rage).toBeGreaterThan(
-      observeHarassment(sleeper(), 'HEAD').rage,
-    );
+  it('integrates by elapsed seconds and redirects attention as the mosquito changes quadrant', () => {
+    const single = stepHuman(sleeper(), upperLeft, 2).human;
+    let split = sleeper();
+    for (let i = 0; i < 120; i++) split = stepHuman(split, upperLeft, 1 / 60).human;
+    expect(split.threatWeights.TOP_LEFT).toBeCloseTo(single.threatWeights.TOP_LEFT, 10);
+
+    const outOfRange = stepHuman(single, { x: 0, y: 0 }, 2).human;
+    expect(outOfRange.threatWeights.TOP_LEFT).toBeLessThan(single.threatWeights.TOP_LEFT);
+    expect(outOfRange.threatWeights.BOTTOM_RIGHT).toBe(HUMAN.priorWeight);
+
+    const opposite = { x: center.x + 10, y: center.y + 10 };
+    const switched = getThreatProbabilities(stepHuman(single, opposite, 3).human);
+    expect(switched.BOTTOM_RIGHT).toBeGreaterThan(switched.TOP_LEFT);
+  });
+
+  it('increases wind-up speed linearly and shortens cooldown at high rage', () => {
+    const target = { x: 410, y: 300 };
+    const calm = stepHuman(sleeper(), target, 0.001).human;
+    const far = { x: 0, y: 0 };
+    const progress = (rage: number) => stepHuman({ ...calm, rage }, far, 0.1).human.windUp!.progress;
+    expect(progress(70)).toBeGreaterThan(progress(0));
+    expect(progress(35)).toBeCloseTo((progress(0) + progress(70)) / 2);
+
+    const cooling = { ...sleeper(), slapCooldown: 1 };
+    expect(stepHuman({ ...cooling, rage: 90 }, far, 0.1).human.slapCooldown)
+      .toBeLessThan(stepHuman(cooling, far, 0.1).human.slapCooldown);
+  });
+
+  it('leaves the fixed bed above 75 rage and pursues at 85% flight speed within the room', () => {
+    const far = { x: ROOM.width + 100, y: center.y };
+    const waiting = stepHuman({ ...sleeper(), rage: 75 }, far, 0.1).human;
+    expect(waiting.position).toEqual(center);
+    const pursuit = stepHuman({ ...waiting, rage: 75.01 }, far, 0.1).human;
+    expect(pursuit.phase).toBe('CHASING');
+    expect(pursuit.position.x).toBeCloseTo(center.x + FLIGHT.maxSpeed * 0.85 * 0.1);
+    expect(pursuit.bedPosition).toEqual(center);
+    expect(stepHuman(pursuit, far, 5).human.position.x).toBe(ROOM.width);
   });
 });

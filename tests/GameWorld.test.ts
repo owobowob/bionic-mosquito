@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { HEARING, HUMAN, WORLD } from '../src/config/constants';
-import { createGameWorld, stepGameWorld } from '../src/core/GameWorld';
+import { HEARING, HUMAN, SCORE, WORLD } from '../src/config/constants';
+import { calculateScore, createGameWorld, stepGameWorld } from '../src/core/GameWorld';
 import { getThreatProbabilities } from '../src/core/HumanAI';
 
 const idle = { moveDirection: { x: 0, y: 0 }, dashPressed: false };
 const center = { x: 400, y: 300 };
 const far = { x: 0, y: 0 };
+const closeWorld = () => createGameWorld({ mosquitoPosition: center, humanPositions: [center] });
 
 describe('game world', () => {
   it('outputs zero beyond hearing range, interpolates, and saturates close up', () => {
@@ -17,83 +18,110 @@ describe('game world', () => {
       mosquitoPosition: center,
       humanPositions: [far, { x: center.x + middle, y: center.y }],
     }).buzzVolume).toBeCloseTo(0.5);
-    const close = createGameWorld({ mosquitoPosition: center, humanPositions: [center] });
-    expect(close.buzzVolume).toBe(1);
-    const first = stepGameWorld(close, idle, 1);
-    expect(first.humans[0].rage).toBeGreaterThan(0);
-    expect(stepGameWorld(first, idle, 1).humans[0].rage).toBeGreaterThan(first.humans[0].rage);
+    expect(closeWorld().buzzVolume).toBe(1);
+    const first = stepGameWorld(closeWorld(), idle, 0.1);
+    expect(first.humans[0].rage).toBeCloseTo(1.05);
+    expect(stepGameWorld(first, idle, 0.1).humans[0].rage).toBeGreaterThan(first.humans[0].rage);
   });
 
-  it('configures multiple people and keeps their learning independent', () => {
+  it('counts bites and adds rage while spatial learning stays independent of bites', () => {
     expect(createGameWorld({ level: 1 }).humans).toHaveLength(1);
     expect(createGameWorld({ level: 2 }).humans).toHaveLength(2);
-    const world = createGameWorld({ mosquitoPosition: center, humanPositions: [center, far] });
-    const next = stepGameWorld(world, {
-      ...idle, harassment: { humanId: world.humans[0].id, part: 'HEAD', bite: true },
-    }, 0.01);
-    expect(getThreatProbabilities(next.humans[0]).HEAD).toBeGreaterThan(0.25);
-    expect(getThreatProbabilities(next.humans[1]).HEAD).toBe(0.25);
-  });
-
-  it('wins only after all required humans reach 100 and then advances animation time', () => {
-    const world = createGameWorld({ mosquitoPosition: center, humanPositions: [center, far] });
-    const prepared = { ...world, humans: world.humans.map((human, i) => ({
-      ...human, rage: i === 0 ? 99 : 0,
-    })) };
-    const ongoing = stepGameWorld(prepared, idle, 0.1);
-    expect(ongoing.humans[0]).toMatchObject({ rage: 100, phase: 'RAGE_QUIT' });
-    expect(ongoing.status).toBe('PLAYING');
-    const victory = stepGameWorld({ ...prepared, targetHumanIds: [world.humans[0].id] }, idle, 0.1);
-    expect(victory.status).toBe('VICTORY_HELICOPTER');
-    expect(stepGameWorld(victory, idle, 0.5).animationTimer).toBeGreaterThanOrEqual(0.5);
-    const everybody = { ...ongoing, humans: ongoing.humans.map((human) => ({
-      ...human, phase: 'RAGE_QUIT' as const, rage: 100,
-    })) };
-    expect(stepGameWorld(everybody, idle, 0.1).status).toBe('VICTORY_HELICOPTER');
-  });
-
-  it('applies damage and rage on a landed slap and ends the game at zero health', () => {
     const world = createGameWorld({
-      mosquitoPosition: { x: center.x, y: center.y + HUMAN.partOffsets.HEAD.y },
-      humanPositions: [center],
+      mosquitoPosition: { x: 390, y: 290 }, humanPositions: [center, far],
     });
-    const attacker = { ...world.humans[0], phase: 'SLAPPING' as const, rage: 65, actionProgress: 0.99 };
-    const hit = stepGameWorld({ ...world, mosquitoHealth: 1, humans: [attacker] }, idle, 0.1);
+    const bite = { ...idle, bitePressed: true };
+    const result = stepGameWorld(world, bite, 0.1);
+    expect(result.successfulBites).toBe(1);
+    expect(result.humans[0].rage).toBeGreaterThanOrEqual(HUMAN.biteRage);
+    const withoutBite = stepGameWorld(world, idle, 0.1);
+    expect(withoutBite.successfulBites).toBe(0);
+    expect(result.humans[0].rage - withoutBite.humans[0].rage).toBeCloseTo(HUMAN.biteRage);
+    expect(result.humans[0].threatWeights).toEqual(withoutBite.humans[0].threatWeights);
+    expect(getThreatProbabilities(result.humans[0]).TOP_LEFT).toBeGreaterThan(0.25);
+    expect(getThreatProbabilities(result.humans[1]).TOP_LEFT).toBe(0.25);
+    expect(stepGameWorld(result, bite, 0.1).successfulBites).toBe(1);
+    const outOfRange = createGameWorld({
+      mosquitoPosition: { x: center.x + HUMAN.biteRadius + 1, y: center.y }, humanPositions: [center],
+    });
+    expect(stepGameWorld(outOfRange, bite, 0.1).successfulBites).toBe(0);
+  });
+
+  it('expands the telegraph before applying a single 50 HP hit at full radius', () => {
+    const started = stepGameWorld(closeWorld(), idle, WORLD.maxStepSeconds);
+    const growing = stepGameWorld(started, idle, 0.3);
+    const windUp = growing.humans[0].windUp!;
+    expect(windUp.progress).toBeGreaterThan(0);
+    expect(windUp.progress).toBeLessThan(1);
+    expect(windUp.center).toEqual(started.humans[0].windUp?.center);
+    expect(growing.hp).toBe(100);
+    expect(growing.actions).toEqual([]);
+
+    const impact = stepGameWorld(growing, idle, 0.7);
+    expect(impact.hp).toBe(50);
+    expect(impact.actions).toContainEqual({
+      type: 'SLAP', humanId: 'human-1', hit: true,
+      target: { center: windUp.center, quadrant: windUp.quadrant, radius: windUp.radius },
+    });
+    expect(impact.humans[0].windUp).toBeNull();
+    expect(stepGameWorld(impact, idle, 0.1).hp).toBe(50);
+  });
+
+  it('counts the full circle boundary as a hit and the point just outside as a miss', () => {
+    const world = closeWorld();
+    const human = world.humans[0];
+    const target = { center, radius: HUMAN.slapRadius, quadrant: 'BOTTOM_RIGHT' as const };
+    const resolve = (offset: number) => stepGameWorld({
+      ...world,
+      mosquito: { ...world.mosquito, position: { x: center.x + offset, y: center.y } },
+      humans: [{ ...human, windUp: { ...target, progress: 0.999 } }],
+    }, idle, 0.01);
+    expect(resolve(target.radius).hp).toBe(50);
+    expect(resolve(target.radius + 0.001).hp).toBe(100);
+  });
+
+  it('uses the locked center at impact, records misses, and clamps fatal damage to zero', () => {
+    const started = stepGameWorld(closeWorld(), idle, WORLD.maxStepSeconds);
+    const human = started.humans[0];
+    const ready = { ...started, humans: [{ ...human, windUp: { ...human.windUp!, progress: 0.999 } }] };
+    const miss = stepGameWorld({ ...ready, mosquito: { ...ready.mosquito, position: far } }, idle, 0.01);
+    expect(miss.hp).toBe(100);
+    expect(miss.actions[0]).toMatchObject({ type: 'SLAP', hit: false });
+    const first = stepGameWorld(ready, idle, 0.01);
+    expect(first.hp).toBe(50);
+    expect(first.status).toBe('PLAYING');
+    const hit = stepGameWorld({
+      ...first, humans: [{ ...first.humans[0], windUp: ready.humans[0].windUp }],
+    }, idle, 0.01);
+    expect(hit.hp).toBe(0);
     expect(hit.status).toBe('GAME_OVER');
-    expect(hit.mosquitoHealth).toBe(0);
-    expect(hit.humans[0].rage).toBeGreaterThan(65 + HUMAN.hearingRagePerSecond * 0.1);
-    expect(hit.actions).toContainEqual({ type: 'SLAP', part: 'HEAD', humanId: attacker.id, hit: true });
-    expect(createGameWorld().mosquitoHealth).toBe(WORLD.mosquitoHealth);
+    expect(hit.score).toBeNull();
   });
 
-  it('counts a bite only inside bite range and ignores distant harassment', () => {
-    const target = { x: center.x, y: center.y + HUMAN.partOffsets.HEAD.y };
-    const sample = (offset: number) => stepGameWorld(createGameWorld({
-      mosquitoPosition: { x: target.x + offset, y: target.y },
-      humanPositions: [center],
-    }), { ...idle, harassment: { humanId: 'human-1', part: 'HEAD', bite: true } }, 0.01);
-
-    expect(sample(0).humans[0].rage).toBeGreaterThanOrEqual(HUMAN.biteRage);
-    const nearby = sample(HUMAN.biteRadius + 1).humans[0];
-    expect(nearby.rage).toBeLessThan(HUMAN.biteRage);
-    expect(getThreatProbabilities(nearby).HEAD).toBeGreaterThan(0.25);
-    expect(getThreatProbabilities(sample(HUMAN.harassmentRadius + 1).humans[0]).HEAD).toBe(0.25);
-  });
-
-  it('records missed slaps without damage and stops simulating after victory', () => {
-    const world = createGameWorld({ mosquitoPosition: far, humanPositions: [center] });
-    const attacker = { ...world.humans[0], phase: 'SLAPPING' as const, rage: 65, actionProgress: 0.99 };
-    const miss = stepGameWorld({ ...world, humans: [attacker] }, idle, 0.1);
-    expect(miss.actions).toEqual([{ type: 'SLAP', part: 'HEAD', humanId: attacker.id, hit: false }]);
-    expect(miss.mosquitoHealth).toBe(world.mosquitoHealth);
-
-    const close = createGameWorld({ mosquitoPosition: center, humanPositions: [center] });
+  it('requires all targets, freezes elapsed time and awards a score at victory', () => {
+    const world = createGameWorld({ mosquitoPosition: center, humanPositions: [center, far] });
+    const prepared = { ...world, humans: [{ ...world.humans[0], rage: 99 }, world.humans[1]] };
+    const ongoing = stepGameWorld(prepared, idle, 0.1);
+    expect(ongoing.humans[0].phase).toBe('RAGE_QUIT');
+    expect(ongoing.status).toBe('PLAYING');
     const victory = stepGameWorld({
-      ...close, humans: [{ ...close.humans[0], rage: 99 }],
+      ...prepared, successfulBites: 2, targetHumanIds: [world.humans[0].id],
     }, idle, 0.1);
-    const animation = stepGameWorld(victory, { moveDirection: { x: 1, y: 0 }, dashPressed: true }, 1);
-    expect(animation.mosquito).toEqual(victory.mosquito);
-    expect(animation.buzzVolume).toBe(0);
-    expect(animation.animationTimer).toBeCloseTo(victory.animationTimer + 1);
+    expect(victory.status).toBe('VICTORY_HELICOPTER');
+    expect(victory.score).toBe(calculateScore(victory.elapsedTime, 2, victory.hp));
+    expect(victory.elapsedTime + victory.animationTimer).toBeCloseTo(0.1);
+    const animation = stepGameWorld(victory, idle, 0.5);
+    expect(animation.animationTimer).toBeCloseTo(victory.animationTimer + 0.5);
+    expect(animation).toMatchObject({ elapsedTime: victory.elapsedTime, score: victory.score });
+  });
+
+  it('deducts 35 points per HP lost, rewards speed and bites, and clamps both ends', () => {
+    expect(calculateScore(20, 2, 100)).toBe(6700);
+    expect(calculateScore(20, 2, 50)).toBe(4950);
+    expect(calculateScore(20, 2, 0)).toBe(3200);
+    expect(calculateScore(19, 2, 50)).toBe(5130);
+    expect(calculateScore(20, 3, 50)).toBe(5600);
+    expect(calculateScore(120, 0, 0)).toBe(SCORE.min);
+    expect(calculateScore(1, 8, 100)).toBe(SCORE.max);
   });
 });

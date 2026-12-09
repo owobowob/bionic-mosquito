@@ -1,119 +1,198 @@
-import { HEARING, HUMAN } from '../config/constants';
+import { HEARING, HUMAN, ROOM } from '../config/constants';
 import { clamp, distance } from './MosquitoPhysics';
 import type { Vector2 } from './MosquitoPhysics';
 
-export type BodyPart = keyof typeof HUMAN.partOffsets;
-export type HumanPhase = 'SLEEPING' | 'RESTLESS' | 'SLAPPING' | 'RAGE_QUIT';
-export type HumanAction = { readonly type: 'TURN' } | { readonly type: 'SLAP'; readonly part: BodyPart };
+export const QUADRANTS = ['TOP_LEFT', 'TOP_RIGHT', 'BOTTOM_LEFT', 'BOTTOM_RIGHT'] as const;
+export type Quadrant = (typeof QUADRANTS)[number];
+export type HumanPhase = 'SLEEPING' | 'RESTLESS' | 'SLAPPING' | 'CHASING' | 'RAGE_QUIT';
+
+export interface SlapTarget {
+  readonly center: Vector2;
+  readonly radius: number;
+  readonly quadrant: Quadrant;
+}
+
+interface WindUp extends SlapTarget {
+  readonly progress: number;
+}
+
+export type HumanAction =
+  | { readonly type: 'TURN' }
+  | { readonly type: 'SLAP'; readonly target: SlapTarget };
 
 export interface HumanState {
   readonly id: string;
+  readonly bedPosition: Vector2;
   readonly position: Vector2;
   readonly phase: HumanPhase;
   readonly rage: number;
-  readonly actionProgress: number;
-  readonly threatWeights: Readonly<Record<BodyPart, number>>;
+  readonly turnProgress: number;
+  readonly threatWeights: Readonly<Record<Quadrant, number>>;
+  readonly windUp: WindUp | null;
+  readonly slapCooldown: number;
+  readonly randomSeed: number;
 }
 
-const bodyParts: readonly BodyPart[] = ['HEAD', 'LEFT_ARM', 'RIGHT_ARM', 'LEGS'];
+const signs: Record<Quadrant, Vector2> = {
+  TOP_LEFT: { x: -1, y: -1 },
+  TOP_RIGHT: { x: 1, y: -1 },
+  BOTTOM_LEFT: { x: -1, y: 1 },
+  BOTTOM_RIGHT: { x: 1, y: 1 },
+};
 
-export function createHuman(id: string, position: Vector2): HumanState {
+export function createHuman(id: string, position: Vector2, randomSeed = 1): HumanState {
+  const origin = { x: clamp(position.x, 0, ROOM.width), y: clamp(position.y, 0, ROOM.height) };
   return {
-    id,
-    position: { ...position },
-    phase: 'SLEEPING',
-    rage: 0,
-    actionProgress: 0,
+    id, position: origin, bedPosition: origin, randomSeed,
+    phase: 'SLEEPING', rage: 0, turnProgress: 0, windUp: null, slapCooldown: 0,
     threatWeights: {
-      HEAD: HUMAN.priorWeight,
-      LEFT_ARM: HUMAN.priorWeight,
-      RIGHT_ARM: HUMAN.priorWeight,
-      LEGS: HUMAN.priorWeight,
+      TOP_LEFT: HUMAN.priorWeight, TOP_RIGHT: HUMAN.priorWeight,
+      BOTTOM_LEFT: HUMAN.priorWeight, BOTTOM_RIGHT: HUMAN.priorWeight,
     },
   };
 }
 
-export function getPartPosition(human: HumanState, part: BodyPart): Vector2 {
-  const offset = HUMAN.partOffsets[part];
-  return { x: human.position.x + offset.x, y: human.position.y + offset.y };
+export function getQuadrant(origin: Vector2, target: Vector2): Quadrant {
+  if (target.y < origin.y) return target.x < origin.x ? 'TOP_LEFT' : 'TOP_RIGHT';
+  return target.x < origin.x ? 'BOTTOM_LEFT' : 'BOTTOM_RIGHT';
 }
 
-export function getThreatProbabilities(human: HumanState): Record<BodyPart, number> {
-  const weights = human.threatWeights;
-  const total = bodyParts.reduce((sum, part) => sum + weights[part], 0);
+export function getThreatProbabilities(human: HumanState): Record<Quadrant, number> {
+  const w = human.threatWeights;
+  const total = QUADRANTS.reduce((sum, quadrant) => sum + w[quadrant], 0);
   return {
-    HEAD: weights.HEAD / total,
-    LEFT_ARM: weights.LEFT_ARM / total,
-    RIGHT_ARM: weights.RIGHT_ARM / total,
-    LEGS: weights.LEGS / total,
+    TOP_LEFT: w.TOP_LEFT / total, TOP_RIGHT: w.TOP_RIGHT / total,
+    BOTTOM_LEFT: w.BOTTOM_LEFT / total, BOTTOM_RIGHT: w.BOTTOM_RIGHT / total,
   };
 }
 
 export function addRage(human: HumanState, amount: number): HumanState {
   const rage = clamp(human.rage + amount, 0, HUMAN.maxRage);
-  if (rage === HUMAN.maxRage) {
-    return { ...human, rage, phase: 'RAGE_QUIT', actionProgress: 0 };
-  }
+  if (rage === HUMAN.maxRage) return { ...human, rage, phase: 'RAGE_QUIT', windUp: null };
+  if (rage > HUMAN.chaseThreshold) return { ...human, rage, phase: 'CHASING' };
+  if (rage >= HUMAN.slappingThreshold) return { ...human, rage, phase: 'SLAPPING' };
+  if (rage >= HUMAN.restlessThreshold) return { ...human, rage, phase: 'RESTLESS' };
   return { ...human, rage };
 }
 
-export function observeHarassment(human: HumanState, part: BodyPart, bite = false): HumanState {
-  if (human.phase === 'RAGE_QUIT') return human;
-  return addRage({
-    ...human,
-    threatWeights: {
-      ...human.threatWeights,
-      [part]: human.threatWeights[part] + HUMAN.learningRate,
-    },
-  }, bite ? HUMAN.biteRage : HUMAN.harassmentRage);
+function updateThreatWeights(
+  human: HumanState, observed: Quadrant | undefined, seconds: number,
+): HumanState['threatWeights'] {
+  const decay = HUMAN.threatDecayPerSecond;
+  const retained = Math.exp(-decay * seconds);
+  // Integrate the new evidence and decay together so splitting a dwell into frames preserves the weights.
+  const effectiveSeconds = -Math.expm1(-decay * seconds) / decay;
+  const added = HUMAN.dwellWeightPerSecond * effectiveSeconds;
+  const prior = HUMAN.priorWeight;
+  const weight = (quadrant: Quadrant) =>
+    prior + (human.threatWeights[quadrant] - prior) * retained + (observed === quadrant ? added : 0);
+  return {
+    TOP_LEFT: weight('TOP_LEFT'), TOP_RIGHT: weight('TOP_RIGHT'),
+    BOTTOM_LEFT: weight('BOTTOM_LEFT'), BOTTOM_RIGHT: weight('BOTTOM_RIGHT'),
+  };
 }
 
-export function hearingIntensity(distanceToHuman: number): number {
+export function hearingIntensity(separation: number): number {
   return clamp(
-    (HEARING.maxDistance - distanceToHuman) / (HEARING.maxDistance - HEARING.minDistance),
-    0,
-    1,
+    (HEARING.maxDistance - separation) / (HEARING.maxDistance - HEARING.minDistance), 0, 1,
   );
 }
 
-function predictPart(human: HumanState): BodyPart {
-  return bodyParts.reduce((best, part) =>
-    human.threatWeights[part] > human.threatWeights[best] ? part : best);
+function nextSeed(seed: number): number {
+  return (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+}
+
+function startWindUp(human: HumanState, separation: number): HumanState {
+  const { position } = human;
+  const roomAlong = ({ x, y }: Vector2) => ({
+    x: x < 0 ? position.x : ROOM.width - position.x,
+    y: y < 0 ? position.y : ROOM.height - position.y,
+  });
+  // At a room edge, sample only quadrants with space for a valid center.
+  const feasible = QUADRANTS.filter((part) => {
+    const room = roomAlong(signs[part]);
+    return room.x > 0 && room.y > 0;
+  });
+  const choice = nextSeed(human.randomSeed);
+  const total = feasible.reduce((sum, part) => sum + human.threatWeights[part], 0);
+  let ticket = choice / 2 ** 32 * total;
+  const quadrant = feasible.find((part) => {
+    ticket -= human.threatWeights[part];
+    return ticket < 0;
+  }) ?? feasible[feasible.length - 1];
+
+  const angleSeed = nextSeed(choice);
+  const randomSeed = nextSeed(angleSeed);
+  const angle = (0.02 + 0.96 * angleSeed / 2 ** 32) * Math.PI / 2;
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const sign = signs[quadrant];
+  const room = roomAlong(sign);
+  const maxRadius = Math.min(HUMAN.slapReachRadius - HUMAN.slapRadius, room.x / dx, room.y / dy);
+  const aim = separation + HUMAN.slapAimSpread * (randomSeed / 2 ** 32 - 0.5);
+  const radius = clamp(aim, maxRadius * 0.02, maxRadius);
+  return {
+    ...human, randomSeed,
+    windUp: {
+      quadrant, radius: HUMAN.slapRadius, progress: 0,
+      center: { x: position.x + sign.x * dx * radius, y: position.y + sign.y * dy * radius },
+    },
+  };
+}
+
+function chase(position: Vector2, target: Vector2, deltaSeconds: number): Vector2 {
+  const separation = distance(position, target);
+  if (separation === 0) return position;
+  const ratio = Math.min(1, HUMAN.chaseSpeed * deltaSeconds / separation);
+  return {
+    x: clamp(position.x + (target.x - position.x) * ratio, 0, ROOM.width),
+    y: clamp(position.y + (target.y - position.y) * ratio, 0, ROOM.height),
+  };
 }
 
 export function stepHuman(
-  state: HumanState,
-  mosquitoPosition: Vector2,
-  deltaSeconds: number,
+  state: HumanState, mosquito: Vector2, deltaSeconds: number,
 ): { human: HumanState; actions: readonly HumanAction[] } {
+  const actions: HumanAction[] = [];
   if (state.phase === 'RAGE_QUIT' || !Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
-    return { human: state, actions: [] };
+    return { human: state, actions };
   }
 
-  const intensity = hearingIntensity(distance(state.position, mosquitoPosition));
-  const human = addRage(state, intensity * HUMAN.hearingRagePerSecond * deltaSeconds);
-  if (human.phase === 'RAGE_QUIT') return { human, actions: [] };
-
-  if (human.phase === 'SLEEPING') {
-    return {
-      human: human.rage >= HUMAN.restlessThreshold ? { ...human, phase: 'RESTLESS' } : human,
-      actions: [],
-    };
+  const separation = distance(state.position, mosquito);
+  const observed = separation <= HEARING.maxDistance ? getQuadrant(state.position, mosquito) : undefined;
+  const threatWeights = updateThreatWeights(state, observed, deltaSeconds);
+  const intensity = hearingIntensity(separation);
+  let human = addRage({ ...state, threatWeights }, intensity * HUMAN.hearingRagePerSecond * deltaSeconds);
+  if (human.phase === 'RAGE_QUIT') return { human, actions };
+  if (human.phase === 'CHASING') {
+    human = { ...human, position: chase(human.position, mosquito, deltaSeconds) };
+  }
+  const rageRatio = human.rage / HUMAN.maxRage;
+  if (human.phase === 'RESTLESS') {
+    const { min, max } = HUMAN.turnFrequency;
+    const progress = human.turnProgress + deltaSeconds * (min + (max - min) * rageRatio);
+    if (progress >= 1) actions.push({ type: 'TURN' });
+    human = { ...human, turnProgress: progress % 1 };
   }
 
-  const slapping = human.rage >= HUMAN.slappingThreshold;
-  const phase = slapping ? 'SLAPPING' : 'RESTLESS';
-  const range = slapping ? HUMAN.slapFrequency : HUMAN.turnFrequency;
-  const threshold = slapping ? HUMAN.slappingThreshold : HUMAN.restlessThreshold;
-  const ceiling = slapping ? HUMAN.maxRage : HUMAN.slappingThreshold;
-  const rageFactor = clamp((human.rage - threshold) / (ceiling - threshold), 0, 1);
-  const frequency = range.min + (range.max - range.min) * rageFactor;
-  const previousProgress = human.phase === phase ? human.actionProgress : 0;
-  const progress = previousProgress + frequency * deltaSeconds;
-  const count = Math.floor(progress);
-  const action: HumanAction = slapping ? { type: 'SLAP', part: predictPart(human) } : { type: 'TURN' };
-  return {
-    human: { ...human, phase, actionProgress: progress - count },
-    actions: Array.from({ length: count }, () => action),
-  };
+  if (human.windUp) {
+    const { calm, furious } = HUMAN.windUpSeconds;
+    const speed = (1 - rageRatio) / calm + rageRatio / furious;
+    const { progress, ...target } = human.windUp;
+    const next = Math.min(1, progress + speed * deltaSeconds);
+    if (next === 1) {
+      actions.push({ type: 'SLAP', target });
+      human = { ...human, windUp: null, slapCooldown: 1 };
+    } else {
+      human = { ...human, windUp: { ...target, progress: next } };
+    }
+  } else {
+    const { calm, furious } = HUMAN.slapCooldown;
+    const cooldownSeconds = calm + (furious - calm) * rageRatio;
+    const slapCooldown = Math.max(0, human.slapCooldown - deltaSeconds / cooldownSeconds);
+    human = { ...human, slapCooldown };
+    const separation = distance(human.position, mosquito);
+    if (slapCooldown === 0 && separation <= HUMAN.slapReachRadius) human = startWindUp(human, separation);
+  }
+  return { human, actions };
 }

@@ -1,13 +1,7 @@
 import { HEARING, HUMAN, ROOM } from '../config/constants';
-import { getPartPosition } from '../core/HumanAI';
-import type { BodyPart, HumanState } from '../core/HumanAI';
+import type { HumanState } from '../core/HumanAI';
 import { distance } from '../core/MosquitoPhysics';
 import type { Vector2 } from '../core/MosquitoPhysics';
-
-export const partNames: Record<BodyPart, string> = {
-  HEAD: '頭部', LEFT_ARM: '左臂', RIGHT_ARM: '右臂', LEGS: '雙腿',
-};
-export const parts = Object.keys(partNames) as BodyPart[];
 
 export function rounded(
   ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string,
@@ -111,58 +105,57 @@ export function drawPerson(ctx: CanvasRenderingContext2D, x: number, y: number, 
 }
 
 export function drawBed(
-  ctx: CanvasRenderingContext2D, human: HumanState, mosquito: Vector2, time: number, turn: number,
-  showPerson: boolean, blanketLift: number,
+  ctx: CanvasRenderingContext2D, human: HumanState, blanketLift: number,
 ): void {
-  const { x, y } = human.position;
-  const alerted = distance(human.position, mosquito) <= HEARING.maxDistance && showPerson;
-  if (showPerson) {
-    ctx.setLineDash([3, 7]);
-    ctx.strokeStyle = alerted ? '#ed9d8567' : '#a7bcc330';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(x, y, HEARING.maxDistance, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
+  const { x, y } = human.bedPosition;
+  const inBed = human.phase !== 'CHASING' && human.phase !== 'RAGE_QUIT';
   rounded(ctx, x - 66, y - 71, 142, 160, 23, '#0b0c1470');
   rounded(ctx, x - 69, y - 78, 138, 160, 17, '#684841');
   rounded(ctx, x - 62, y - 66, 124, 141, 12, '#b39b92');
   rounded(ctx, x - 54, y - 58, 108, 45, 12, '#c4b5ae');
   rounded(ctx, x - 48, y - 54, 96, 37, 10, '#dfcec2');
-  if (showPerson) drawPerson(ctx, x + Math.sin(time * 27) * turn * 4, y, human.rage / HUMAN.maxRage);
-
   const lift = Math.sin(Math.PI * blanketLift) * 62;
   if (blanketLift < 1) {
     ctx.save();
     ctx.translate(x + lift * 0.7, y + lift);
     ctx.rotate(lift / 110);
-    rounded(ctx, -54, showPerson ? 12 : 19, 108, 53, 9, '#525e74');
-    rounded(ctx, -54, showPerson ? 12 : 19, 108, 7, 4, '#8193a6');
+    rounded(ctx, -54, inBed ? 12 : 19, 108, 53, 9, '#525e74');
+    rounded(ctx, -54, inBed ? 12 : 19, 108, 7, 4, '#8193a6');
     for (let i = -38; i < 45; i += 14) rounded(ctx, i, 27, 2, 33, 1, '#a3b6bf38');
     ctx.restore();
   }
-  if (!showPerson) return;
+}
 
-  ctx.textAlign = 'center';
-  ctx.font = '600 10px system-ui';
-  for (const part of parts) {
-    const point = getPartPosition(human, part);
-    const close = distance(point, mosquito) <= HUMAN.harassmentRadius;
-    ctx.strokeStyle = close ? '#f4d39c' : '#e7d6cb99';
-    ctx.lineWidth = close ? 2 : 1;
+export function drawHuman(
+  ctx: CanvasRenderingContext2D, human: HumanState, mosquito: Vector2, time: number, turn: number,
+): void {
+  if (human.phase === 'RAGE_QUIT') return;
+  const { x, y } = human.position;
+  const separation = distance(human.position, mosquito);
+  const alerted = separation <= HUMAN.slapReachRadius;
+  const chasing = human.phase === 'CHASING';
+  ctx.setLineDash([3, 6]);
+  ctx.strokeStyle = chasing ? '#ff997fa6' : alerted ? '#f2ba88aa' : '#b9c9dc55';
+  ctx.lineWidth = chasing ? 2 : 1;
+  ctx.beginPath();
+  ctx.arc(x, y, HEARING.maxDistance, 0, Math.PI * 2);
+  ctx.moveTo(x - HEARING.maxDistance, y);
+  ctx.lineTo(x + HEARING.maxDistance, y);
+  ctx.moveTo(x, y - HEARING.maxDistance);
+  ctx.lineTo(x, y + HEARING.maxDistance);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (chasing) oval(ctx, x, y + 11, 39 + Math.sin(time * 12) * 5, 32, '#fc635a35');
+  const stride = chasing ? Math.sin(time * 25) * 5 : Math.sin(time * 27) * turn * 4;
+  drawPerson(ctx, x + stride, y, human.rage / HUMAN.maxRage);
+  if (separation <= HUMAN.biteRadius) {
+    ctx.strokeStyle = '#ffe0a9';
     ctx.beginPath();
-    ctx.arc(point.x, point.y, part === 'HEAD' ? 17 : 13, 0, Math.PI * 2);
+    ctx.arc(x, y, HUMAN.biteRadius, 0, Math.PI * 2);
     ctx.stroke();
-    const labelX = point.x + (part === 'LEFT_ARM' ? -35 : part === 'RIGHT_ARM' ? 35 : 0);
-    const labelY = point.y + (part === 'LEGS' ? 33 : part === 'HEAD' ? -25 : 4);
-    rounded(ctx, labelX - 13, labelY - 10, 26, 14, 5, '#16141ee0');
-    ctx.fillStyle = close ? '#ffe1a9' : '#f4e3d8';
-    ctx.fillText(partNames[part], labelX, labelY);
   }
-  ctx.fillStyle = alerted ? 'hsl(' + (185 - 178 * human.rage / HUMAN.maxRage) + ' 86% 69%)' : '#e5ccac';
-  ctx.font = '700 17px system-ui';
-  ctx.fillText(alerted ? (human.rage >= HUMAN.restlessThreshold ? '✦ !' : '♦ !') : 'z z',
-    x + 32, y - 71 + Math.sin(time * 5) * 3);
-  ctx.textAlign = 'start';
+  ctx.fillStyle = chasing ? '#ff907d' : alerted ? '#ffc899' : '#e5ccac';
+  ctx.font = '700 15px system-ui';
+  const cue = chasing ? '追擊 !' : separation <= HUMAN.biteRadius ? 'E · 叮咬' : alerted ? '!' : 'z z';
+  ctx.fillText(cue, x + 18, y - 36 + Math.sin(time * 5) * 3);
 }

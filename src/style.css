@@ -111,6 +111,15 @@ canvas {
   line-height: 1.6;
 }
 
+.brief .score-summary {
+  padding: 9px 6px;
+  border-top: 1px solid #75978e55;
+  border-bottom: 1px solid #75978e55;
+  color: #d5f4dc;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-line;
+}
+
 button {
   padding: 9px 20px;
   border: 1px solid #cef6d8;

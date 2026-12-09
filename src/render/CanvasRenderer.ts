@@ -1,10 +1,10 @@
-import { HUMAN, ROOM } from '../config/constants';
+import { ROOM } from '../config/constants';
 import type { GameWorldState, WorldAction } from '../core/GameWorld';
-import { getPartPosition } from '../core/HumanAI';
+import type { SlapTarget } from '../core/HumanAI';
+import type { ScoreRecords } from '../ScoreRecords';
 import { clamp } from '../core/MosquitoPhysics';
-import type { Vector2 } from '../core/MosquitoPhysics';
 import { drawHud } from './HudRenderer';
-import { drawBed, drawPerson, drawRoom, oval, rounded } from './RoomRenderer';
+import { drawBed, drawHuman, drawPerson, drawRoom, oval, rounded } from './RoomRenderer';
 
 export const VICTORY_SECONDS = 4.9;
 
@@ -47,15 +47,31 @@ function drawMosquito(ctx: CanvasRenderingContext2D, world: GameWorldState, time
   ctx.restore();
 }
 
-function drawSlap(ctx: CanvasRenderingContext2D, position: Vector2, age: number, hit: boolean): void {
+function drawWindUp(ctx: CanvasRenderingContext2D, target: SlapTarget, progress: number): void {
+  const { center, radius } = target;
+  oval(ctx, center.x, center.y, radius, radius, '#f4575226');
+  if (progress > 0) {
+    const fillRadius = radius * progress;
+    oval(ctx, center.x, center.y, fillRadius, fillRadius, '#ff535aab');
+  }
+  ctx.strokeStyle = '#ffaba0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  oval(ctx, center.x, center.y, 2, 2, '#ffbeb2');
+}
+
+function drawSlap(ctx: CanvasRenderingContext2D, target: SlapTarget, age: number, hit: boolean): void {
   const fade = Math.max(0, 1 - age / 0.42);
   ctx.save();
-  ctx.translate(position.x, position.y);
+  ctx.translate(target.center.x, target.center.y);
   ctx.globalAlpha = fade;
+  oval(ctx, 0, 0, target.radius, target.radius, '#f86c6260');
   ctx.strokeStyle = hit ? '#ff9a8f' : '#f87268';
   ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.arc(0, 0, HUMAN.slapRadius + age * 32, 0, Math.PI * 2);
+  ctx.arc(0, 0, target.radius + age * 32, 0, Math.PI * 2);
   ctx.stroke();
   oval(ctx, 0, 3, 9, 11, '#f9857b', -0.35);
   for (let i = 0; i < 4; i++) oval(ctx, -7 + 5 * i, -8 - Math.sin(i) * 4, 2.5, 7, '#f9857b', 0.2 * i - 0.42);
@@ -111,7 +127,7 @@ function drawHelicopter(ctx: CanvasRenderingContext2D, world: GameWorldState, ti
 
 export class CanvasRenderer {
   private readonly ctx: CanvasRenderingContext2D;
-  private slaps: { position: Vector2; at: number; hit: boolean }[] = [];
+  private slaps: { target: SlapTarget; at: number; hit: boolean }[] = [];
   private readonly turns = new Map<string, number>();
   private shakeAt = -Infinity;
 
@@ -127,18 +143,16 @@ export class CanvasRenderer {
     this.shakeAt = -Infinity;
   }
 
-  effect(action: WorldAction, world: GameWorldState, time: number): void {
+  effect(action: WorldAction, time: number): void {
     if (action.type === 'TURN') {
       this.turns.set(action.humanId, time);
       return;
     }
-    const human = world.humans.find((candidate) => candidate.id === action.humanId);
-    if (!human) return;
-    this.slaps.push({ position: getPartPosition(human, action.part), at: time, hit: action.hit });
+    this.slaps.push({ target: action.target, at: time, hit: action.hit });
     if (action.hit) this.shakeAt = time;
   }
 
-  draw(world: GameWorldState, time: number): void {
+  draw(world: GameWorldState, time: number, records: ScoreRecords): void {
     const { ctx, canvas } = this;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const box = canvas.getBoundingClientRect();
@@ -155,15 +169,21 @@ export class CanvasRenderer {
     ctx.translate(Math.sin(time * 119) * shake, Math.cos(time * 102) * shake * 0.6);
     drawRoom(ctx);
     for (const human of world.humans) {
-      const turn = Math.max(0, 1 - (time - (this.turns.get(human.id) ?? -Infinity)) / 0.32);
       const lift = human.phase === 'RAGE_QUIT' ? smooth(world.animationTimer / 0.8) : 0;
-      drawBed(ctx, human, world.mosquito.position, time, turn, human.phase !== 'RAGE_QUIT', lift);
+      drawBed(ctx, human, lift);
+    }
+    for (const human of world.humans) {
+      const turn = Math.max(0, 1 - (time - (this.turns.get(human.id) ?? -Infinity)) / 0.32);
+      drawHuman(ctx, human, world.mosquito.position, time, turn);
+      if (world.status === 'PLAYING' && human.windUp) {
+        drawWindUp(ctx, human.windUp, human.windUp.progress);
+      }
     }
     this.slaps = this.slaps.filter(({ at }) => time - at < 0.42);
-    this.slaps.forEach(({ position, at, hit }) => drawSlap(ctx, position, time - at, hit));
+    this.slaps.forEach(({ target, at, hit }) => drawSlap(ctx, target, time - at, hit));
     if (world.status !== 'GAME_OVER') drawMosquito(ctx, world, time);
     if (world.status === 'VICTORY_HELICOPTER') drawHelicopter(ctx, world, time);
     ctx.restore();
-    drawHud(ctx, world);
+    drawHud(ctx, world, records);
   }
 }

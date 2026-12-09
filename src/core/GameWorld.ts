@@ -1,33 +1,29 @@
-import { HUMAN, ROOM, WORLD } from '../config/constants';
-import {
-  addRage, createHuman, getPartPosition, hearingIntensity, observeHarassment, stepHuman,
-} from './HumanAI';
-import type { BodyPart, HumanState } from './HumanAI';
-import { createFlightState, distance, mosquitoPhysics } from './MosquitoPhysics';
+import { HUMAN, ROOM, SCORE, WORLD } from '../config/constants';
+import { addRage, createHuman, hearingIntensity, stepHuman } from './HumanAI';
+import type { HumanState, SlapTarget } from './HumanAI';
+import { clamp, createFlightState, distance, mosquitoPhysics } from './MosquitoPhysics';
 import type { MosquitoFlightInput, MosquitoFlightState, Vector2 } from './MosquitoPhysics';
 
 export type GameStatus = 'PLAYING' | 'VICTORY_HELICOPTER' | 'GAME_OVER';
 
-interface HarassmentInput {
-  readonly humanId: string;
-  readonly part: BodyPart;
-  readonly bite?: boolean;
-}
-
 export interface GameWorldInput extends MosquitoFlightInput {
-  readonly harassment?: HarassmentInput;
+  readonly bitePressed?: boolean;
 }
 
 export type WorldAction =
   | { readonly type: 'TURN'; readonly humanId: string }
-  | { readonly type: 'SLAP'; readonly humanId: string; readonly part: BodyPart; readonly hit: boolean };
+  | { readonly type: 'SLAP'; readonly humanId: string; readonly target: SlapTarget; readonly hit: boolean };
 
 export interface GameWorldState {
   readonly level: number;
   readonly status: GameStatus;
   readonly animationTimer: number;
+  readonly elapsedTime: number;
+  readonly successfulBites: number;
+  readonly biteCooldownRemaining: number;
+  readonly score: number | null;
   readonly mosquito: MosquitoFlightState;
-  readonly mosquitoHealth: number;
+  readonly hp: number;
   readonly humans: readonly HumanState[];
   readonly targetHumanIds: readonly string[];
   readonly buzzVolume: number;
@@ -39,6 +35,14 @@ export interface GameWorldOptions {
   readonly mosquitoPosition?: Vector2;
   readonly humanPositions?: readonly Vector2[];
   readonly targetHumanIds?: readonly string[];
+  readonly randomSeed?: number;
+}
+
+export function calculateScore(elapsedTime: number, successfulBites: number, hp: number): number {
+  const speed = SCORE.speedBonus - SCORE.timePenaltyPerSecond * elapsedTime;
+  const hpLost = WORLD.maxHp - clamp(hp, 0, WORLD.maxHp);
+  const total = SCORE.flawlessBase + speed + SCORE.perBite * successfulBites - SCORE.penaltyPerHpLost * hpLost;
+  return clamp(Math.round(total), SCORE.min, SCORE.max);
 }
 
 function defaultPositions(level: number): Vector2[] {
@@ -50,11 +54,17 @@ function defaultPositions(level: number): Vector2[] {
   }));
 }
 
-function getBuzzVolume(position: Vector2, humans: readonly HumanState[]): number {
-  const nearest = humans.reduce((minimum, human) =>
-    human.phase === 'RAGE_QUIT' ? minimum : Math.min(minimum, distance(position, human.position)),
-  Infinity);
-  return hearingIntensity(nearest);
+function nearestHuman(position: Vector2, humans: readonly HumanState[]) {
+  let nearest: HumanState | undefined;
+  let separation = Infinity;
+  for (const human of humans) {
+    if (human.phase === 'RAGE_QUIT') continue;
+    const candidate = distance(position, human.position);
+    if (candidate >= separation) continue;
+    nearest = human;
+    separation = candidate;
+  }
+  return { nearest, separation };
 }
 
 export function createGameWorld(options: GameWorldOptions = {}): GameWorldState {
@@ -64,7 +74,9 @@ export function createGameWorld(options: GameWorldOptions = {}): GameWorldState 
   const positions = options.humanPositions ?? defaultPositions(level);
   if (positions.length === 0) throw new RangeError('A level needs at least one human');
 
-  const humans = positions.map((position, index) => createHuman(`human-${index + 1}`, position));
+  const seed = options.randomSeed ?? 1;
+  const humans = positions.map((position, index) =>
+    createHuman(`human-${index + 1}`, position, (seed + Math.imul(index, 2654435761)) >>> 0));
   const targetHumanIds = [...(options.targetHumanIds ?? humans.map((human) => human.id))];
   if (!targetHumanIds.length || targetHumanIds.some((id) => !humans.some((human) => human.id === id))) {
     throw new RangeError('Victory targets must identify at least one configured human');
@@ -72,73 +84,70 @@ export function createGameWorld(options: GameWorldOptions = {}): GameWorldState 
 
   const mosquito = createFlightState(options.mosquitoPosition ?? { x: ROOM.width / 2, y: ROOM.height / 4 });
   return {
-    level,
-    status: 'PLAYING',
-    animationTimer: 0,
-    mosquito,
-    mosquitoHealth: WORLD.mosquitoHealth,
-    humans,
-    targetHumanIds,
-    buzzVolume: getBuzzVolume(mosquito.position, humans),
+    level, status: 'PLAYING', animationTimer: 0, elapsedTime: 0, successfulBites: 0,
+    biteCooldownRemaining: 0, score: null, mosquito, hp: WORLD.maxHp, humans, targetHumanIds,
+    buzzVolume: hearingIntensity(nearestHuman(mosquito.position, humans).separation),
     actions: [],
   };
-}
-
-function applyHarassment(human: HumanState, mosquitoPosition: Vector2, event?: HarassmentInput): HumanState {
-  if (event?.humanId !== human.id) return human;
-  const separation = distance(mosquitoPosition, getPartPosition(human, event.part));
-  if (separation > HUMAN.harassmentRadius) return human;
-  return observeHarassment(human, event.part, event.bite === true && separation <= HUMAN.biteRadius);
 }
 
 export function stepGameWorld(state: GameWorldState, input: GameWorldInput, deltaSeconds: number): GameWorldState {
   if (!Number.isFinite(deltaSeconds) || deltaSeconds <= 0) return state;
 
-  let { mosquito, humans, status, mosquitoHealth, animationTimer } = state;
+  let { mosquito, humans, status, hp, animationTimer, elapsedTime, successfulBites, biteCooldownRemaining, score } = state;
   const actions: WorldAction[] = [];
   let remaining = deltaSeconds;
-  let harassment = input.harassment;
+  let bitePressed = input.bitePressed;
 
   while (remaining > 0 && status === 'PLAYING') {
     const seconds = Math.min(remaining, WORLD.maxStepSeconds);
-    const positionBeforeMove = mosquito.position;
+    const beforeMove = mosquito.position;
+    if (bitePressed && biteCooldownRemaining === 0) {
+      const { nearest, separation } = nearestHuman(beforeMove, humans);
+      if (nearest && separation <= HUMAN.biteRadius) {
+        humans = humans.map((human) => human === nearest ? addRage(human, HUMAN.biteRage) : human);
+        successfulBites++;
+        biteCooldownRemaining = HUMAN.biteCooldown;
+      }
+    }
+    bitePressed = false;
+    biteCooldownRemaining = Math.max(0, biteCooldownRemaining - seconds);
     mosquito = mosquitoPhysics.step(mosquito, input, seconds);
+
     humans = humans.map((human) => {
-      const observed = applyHarassment(human, positionBeforeMove, harassment);
-      const result = stepHuman(observed, mosquito.position, seconds);
+      const result = stepHuman(human, mosquito.position, seconds);
       let next = result.human;
       for (const action of result.actions) {
         if (action.type === 'TURN') {
           actions.push({ ...action, humanId: human.id });
           continue;
         }
-        const hit = distance(mosquito.position, getPartPosition(next, action.part)) <= HUMAN.slapRadius;
+        const hit = distance(mosquito.position, action.target.center) <= action.target.radius;
         actions.push({ ...action, humanId: human.id, hit });
         if (hit) {
-          mosquitoHealth = Math.max(0, mosquitoHealth - WORLD.slapDamage);
+          hp = Math.max(0, hp - WORLD.slapDamage);
           next = addRage(next, HUMAN.landedSlapRage);
         }
       }
       return next;
     });
 
-    harassment = undefined;
+    elapsedTime += seconds;
     remaining -= seconds;
     const allTargetsQuit = state.targetHumanIds.every((id) =>
       humans.some((human) => human.id === id && human.phase === 'RAGE_QUIT'));
-    if (allTargetsQuit) status = 'VICTORY_HELICOPTER';
-    else if (mosquitoHealth === 0) status = 'GAME_OVER';
+    if (hp === 0) {
+      status = 'GAME_OVER';
+    } else if (allTargetsQuit) {
+      status = 'VICTORY_HELICOPTER';
+      score = calculateScore(elapsedTime, successfulBites, hp);
+    }
   }
 
   if (status === 'VICTORY_HELICOPTER') animationTimer += remaining;
   return {
-    ...state,
-    status,
-    animationTimer,
-    mosquito,
-    mosquitoHealth,
-    humans,
-    buzzVolume: getBuzzVolume(mosquito.position, humans),
+    ...state, status, animationTimer, elapsedTime, successfulBites, biteCooldownRemaining, score, mosquito, hp, humans,
+    buzzVolume: hearingIntensity(nearestHuman(mosquito.position, humans).separation),
     actions,
   };
 }

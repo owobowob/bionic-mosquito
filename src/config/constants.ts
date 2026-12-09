@@ -9,34 +9,44 @@ export const FLIGHT = {
 // Cooldown starts when the dash ends.
 export const DASH = { speed: 550, duration: 0.16, cooldown: 0.75 } as const;
 
-export const HEARING = { minDistance: 35, maxDistance: 220 } as const;
+const slapReachRadius = 110;
+export const HEARING = { minDistance: 22, maxDistance: slapReachRadius } as const;
 
 export const HUMAN = {
   maxRage: 100,
   restlessThreshold: 30,
   slappingThreshold: 60,
-  hearingRagePerSecond: 24,
-  harassmentRage: 2,
-  biteRage: 8,
+  chaseThreshold: 75,
+  chaseSpeed: FLIGHT.maxSpeed * 0.85,
+  hearingRagePerSecond: 10.5,
+  biteRage: 21,
   landedSlapRage: 8,
   priorWeight: 1,
-  learningRate: 1,
+  dwellWeightPerSecond: 2.4,
+  threatDecayPerSecond: 0.06,
   turnFrequency: { min: 0.8, max: 2.5 },
-  slapFrequency: { min: 1, max: 4 },
-  slapRadius: 26,
-  harassmentRadius: 32,
-  biteRadius: 16,
-  partOffsets: {
-    HEAD: { x: 0, y: -24 },
-    LEFT_ARM: { x: -30, y: 0 },
-    RIGHT_ARM: { x: 30, y: 0 },
-    LEGS: { x: 0, y: 32 },
-  },
+  slapReachRadius,
+  slapRadius: 34,
+  slapAimSpread: 24,
+  windUpSeconds: { calm: 0.95, furious: 0.33 },
+  slapCooldown: { calm: 1.35, furious: 0.42 },
+  biteRadius: 24,
+  biteCooldown: 0.75,
 } as const;
 
 export const WORLD = {
-  mosquitoHealth: 3,
-  slapDamage: 1,
+  maxHp: 100,
+  slapDamage: 50,
   humanCountByLevel: [1, 2],
   maxStepSeconds: 1 / 60,
+} as const;
+
+export const SCORE = {
+  min: 1000,
+  max: 10000,
+  flawlessBase: 4500,
+  speedBonus: 4500,
+  timePenaltyPerSecond: 180,
+  perBite: 650,
+  penaltyPerHpLost: 35,
 } as const;
