@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FLIGHT, HEARING, HUMAN, HUMAN_CHEST_OFFSET_Y, HUMAN_LYING_CHEST_Z, HUMAN_STANDING_CHEST_Z, RAGE_DECAY_PER_SECOND, ROOM } from '../src/config/constants';
-import { createHuman, getQuadrant, getSlapCenter, getThreatProbabilities, stepHuman } from '../src/core/HumanAI';
+import { FLIGHT, HEARING, HUMAN, HUMAN_CHEST_OFFSET_Y, HUMAN_LYING_CHEST_Z, HUMAN_STANDING_CHEST_Z, HUMAN_FLOOR_CHEST_Z, FALL_ASLEEP_RAGE, WAKE_UP_DURATION, RAGE_DECAY_PER_SECOND, ROOM } from '../src/config/constants';
+import { addRage, createHuman, getQuadrant, getSlapCenter, getThreatProbabilities, stepHuman } from '../src/core/HumanAI';
 import { distance } from '../src/core/MosquitoPhysics';
 
 const bed = { x: 400, y: 300, z: 0 };
@@ -9,8 +9,8 @@ const upperLeft = { ...center, x: 389, y: center.y - 14 };
 const sleeper = (seed = 1) => createHuman('human', bed, seed);
 
 describe('human AI', () => {
-  it('shares a halved hearing radius with slap reach and attacks while sleeping', () => {
-    expect(HEARING.maxDistance).toBe(110);
+  it('shares the reduced 88-unit hearing radius with slap reach and attacks while sleeping', () => {
+    expect(HEARING.maxDistance).toBe(88);
     expect(HEARING.maxDistance).toBe(HUMAN.slapReachRadius);
     const outside = { x: center.x + HEARING.maxDistance + 1, y: center.y, z: center.z };
     expect(stepHuman(sleeper(), outside, 0.1).human).toMatchObject({ rage: 0, windUp: null });
@@ -60,7 +60,7 @@ describe('human AI', () => {
 
   it('aims upward without moving the chase off the floor or exceeding slap reach', () => {
     const mosquito = { x: center.x + 20, y: center.y, z: 95 };
-    const start = stepHuman({ ...sleeper(), rage: 90 }, mosquito, 0.01).human;
+    const start = stepHuman({ ...sleeper(), phase: 'CHASING', position: { ...center, z: HUMAN_STANDING_CHEST_Z }, rage: 90 }, mosquito, 0.01).human;
     const target = start.windUp!;
     expect(start.position.x).toBeCloseTo(center.x + HUMAN.chaseSpeed * 0.01);
     expect(start.position.z).toBe(HUMAN_STANDING_CHEST_Z);
@@ -96,15 +96,46 @@ describe('human AI', () => {
     expect(stepHuman(restless, edge, 1).human.rage).toBe(31);
   });
 
-  it('leaves the fixed bed above 75 rage and pursues at 85% flight speed within the room', () => {
+  it('freezes movement, rage and attacks for five seconds before chasing', () => {
+    const preAttack = stepHuman(sleeper(), upperLeft, 0.01).human;
+    expect(preAttack.windUp).not.toBeNull();
+    const waking = addRage({ ...preAttack, rage: 75 }, 1);
+    expect(waking.phase).toBe('WAKING_UP');
+    expect(waking.windUp).toBeNull();
+    expect(addRage(waking, 24)).toBe(waking);
+    const waiting = stepHuman(waking, center, WAKE_UP_DURATION - 0.01);
+    expect(waiting.human).toMatchObject({ phase: 'WAKING_UP', position: waking.position, rage: 76 });
+    expect(waiting.human.wakeUpProgress).toBeCloseTo(0.998);
+    expect(waiting.actions).toEqual([]);
+    const done = stepHuman(waiting.human, center, 0.01);
+    expect(done.human).toMatchObject({ phase: 'CHASING', wakeUpProgress: 1, rage: 76 });
+    expect(done.human.position.z).toBe(HUMAN_STANDING_CHEST_Z);
+    expect(done.actions).toEqual([]);
+  });
+
+  it('keeps chasing below 75 and falls asleep on the spot at 50', () => {
+    const location = { x: 230, y: 160, z: HUMAN_STANDING_CHEST_Z };
+    const chaser = { ...sleeper(), position: location, phase: 'CHASING' as const, onFloor: true, rage: 70 };
+    const outside = { x: 800, y: 600, z: 300 };
+    const following = stepHuman(chaser, outside, 0.01).human;
+    expect(following.phase).toBe('CHASING');
+    const tired = { ...following, rage: FALL_ASLEEP_RAGE + 0.2 };
+    const rest = stepHuman(tired, outside, 0.1).human;
+    expect(rest).toMatchObject({ phase: 'SLEEPING', wakeUpProgress: 0, windUp: null,
+      position: { ...tired.position, z: HUMAN_FLOOR_CHEST_Z } });
+    expect(stepHuman(rest, outside, 0.01).human.phase).toBe('SLEEPING');
+    expect(addRage(rest, 30).phase).toBe('WAKING_UP');
+  });
+
+  it('pursues from the floor and pursues at 85% flight speed within the room', () => {
     const far = { x: ROOM.width + 100, y: center.y, z: center.z };
     const waiting = stepHuman({ ...sleeper(), rage: 75 }, far, 0.1).human;
     expect(waiting.position).toEqual(center);
-    const pursuit = stepHuman({ ...waiting, rage: 90 }, far, 0.1).human;
+    const pursuit = stepHuman({ ...waiting, phase: 'CHASING', rage: 90 }, far, 0.1).human;
     expect(pursuit.phase).toBe('CHASING');
     expect(pursuit.position.x).toBeCloseTo(center.x + FLIGHT.maxSpeed * 0.85 * 0.1);
     expect(pursuit.bedPosition).toEqual(bed);
-    const nearWall = { ...pursuit, position: { x: ROOM.width - 5, y: center.y, z: center.z } };
+    const nearWall = { ...pursuit, position: { ...pursuit.position, x: ROOM.width - 5 } };
     expect(stepHuman(nearWall, far, 0.1).human.position.x).toBe(ROOM.width);
   });
 });

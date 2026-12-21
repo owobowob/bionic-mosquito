@@ -1,5 +1,7 @@
 import * as T from 'three';
-import { HUMAN_BODY_SCALE, HUMAN_STANDING_CHEST_Z, ROOM } from '../config/constants';
+import { HUMAN_BITE_PARTS, HUMAN_BODY_SCALE, HUMAN_STANDING_CHEST_Z, ROOM } from '../config/constants';
+import { BITE_PARTS } from '../core/HumanBites';
+import type { BitePart } from '../core/HumanBites';
 import type { Vector3 } from '../core/MosquitoPhysics';
 
 export const SCALE = 0.01;
@@ -32,14 +34,17 @@ function gem(parent: T.Object3D, color: number, x: number, y: number, z: number,
   return mesh;
 }
 
-export function buildBed(parent: T.Object3D): void {
+export function buildBed(parent: T.Object3D): T.Group {
   box(parent, 0x432b2d, 0, 0.15, 0.16, 1.18, 0.3, 1.86);
   box(parent, 0x654057, 0, 0.35, -0.72, 1.24, 0.7, 0.12).name = 'headboard';
   box(parent, 0xb8a69a, 0, 0.33, 0.16, 1.1, 0.16, 1.76);
   box(parent, 0xebd8bd, 0, 0.445, -0.42, 0.74, 0.13, 0.38).name = 'pillow';
-  box(parent, 0x425c70, 0, 0.43, 0.48, 1.1, 0.1, 1.04);
-  box(parent, 0x76908f, 0, 0.485, 0.03, 1.11, 0.024, 0.14);
-  for (const x of [-0.41, 0.41]) box(parent, 0x648087, x, 0.487, 0.37, 0.025, 0.02, 0.59);
+  const blanket = new T.Group();
+  parent.add(blanket);
+  box(blanket, 0x425c70, 0, 0.43, 0.48, 1.1, 0.1, 1.04);
+  box(blanket, 0x76908f, 0, 0.485, 0.03, 1.11, 0.024, 0.14);
+  for (const x of [-0.41, 0.41]) box(blanket, 0x648087, x, 0.487, 0.37, 0.025, 0.02, 0.59);
+  return blanket;
 }
 
 const hipHeight = 0.46;
@@ -60,7 +65,8 @@ export function buildHuman() {
   const chest = HUMAN_STANDING_CHEST_Z * SCALE / HUMAN_BODY_SCALE;
   anatomy.position.y = -chest;
   body.add(anatomy);
-  const head = gem(anatomy, 0xe6ac83, 0, 0.94, 0.06, 0.17, 0.185, 0.163);
+  const { x, y, z } = HUMAN_BITE_PARTS.HEAD;
+  const head = gem(anatomy, 0xe6ac83, x, y, z, 0.17, 0.185, 0.163);
   gem(anatomy, 0x452e31, 0, 1.02, 0.056, 0.174, 0.142, 0.15);
   for (const side of [-1, 1]) {
     box(anatomy, 0x573640, side * 0.061, 0.942, 0.206, 0.057, 0.017, 0.024);
@@ -68,20 +74,27 @@ export function buildHuman() {
   gem(anatomy, 0x9a626c, 0, chest, 0, 0.22, 0.233, 0.125);
   const arms = [-1, 1].map((side) => {
     const arm = new T.Group();
-    arm.position.set(side * 0.19, 0.73, 0);
+    const hand = side < 0 ? HUMAN_BITE_PARTS.LEFT_HAND : HUMAN_BITE_PARTS.RIGHT_HAND;
+    arm.position.set(hand.x, hand.y + 0.3, hand.z);
     gem(arm, 0xc58977, 0, -0.14, 0, 0.067, 0.192, 0.066);
+    gem(arm, 0xe6ac83, 0, -0.3, 0, 0.072, 0.075, 0.065);
     anatomy.add(arm);
     return arm;
   });
   const legs = [-1, 1].map((side) => {
     const leg = new T.Group();
-    leg.position.set(side * 0.09, hipHeight, 0);
+    const foot = side < 0 ? HUMAN_BITE_PARTS.LEFT_FOOT : HUMAN_BITE_PARTS.RIGHT_FOOT;
+    leg.position.set(foot.x, hipHeight, 0);
     box(leg, 0x607586, 0, -0.21, 0, 0.13, 0.44, 0.15);
-    box(leg, 0x3b3645, 0, -0.42, 0.036, 0.14, 0.08, 0.22);
+    box(leg, 0x3b3645, 0, foot.y - hipHeight, foot.z, 0.14, 0.08, 0.22);
     anatomy.add(leg);
     return leg;
   });
-  return { body, head, arms, legs };
+  const glows = Object.fromEntries(BITE_PARTS.map((part) => {
+    const radius = part === 'HEAD' ? 0.265 : part.endsWith('FOOT') ? 0.16 : 0.13;
+    return [part, sphereEffect(radius, 0x39ff14, 0.3)];
+  })) as Record<BitePart, ReturnType<typeof sphereEffect>>;
+  return { body, head, arms, legs, glows };
 }
 
 export function buildMosquito() {

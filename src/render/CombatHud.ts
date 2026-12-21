@@ -5,7 +5,7 @@ import { getThreatProbabilities, QUADRANTS } from '../core/HumanAI';
 import type { HumanState } from '../core/HumanAI';
 
 const phases = {
-  SLEEPING: '熟睡', RESTLESS: '煩躁', SLAPPING: '揮掌', CHASING: '狂暴追擊', RAGE_QUIT: '逃離',
+  SLEEPING: '熟睡', RESTLESS: '煩躁', SLAPPING: '揮掌', WAKING_UP: '起床中', CHASING: '狂暴追擊', RAGE_QUIT: '逃離',
 };
 
 function child(parent: HTMLElement, tag: string, className: string): HTMLElement {

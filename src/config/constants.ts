@@ -1,6 +1,12 @@
 export const ROOM_HEIGHT = 300;
 export const INITIAL_MOSQUITO_Z = 120;
 export const MOUSE_SENSITIVITY = 0.0025;
+export const CAMERA_ZOOM = {
+  wheelSensitivity: 0.0015,
+  FIRST_PERSON: { initial: 68, min: 40, max: 85 },
+  THIRD_PERSON: { initial: 5.5, min: 2.6, max: 6.8 },
+  CLOSE_TOP_DOWN: { initial: 1, min: 0.65, max: 1.75 },
+} as const;
 
 export const ROOM = { width: 800, height: 600 } as const;
 
@@ -16,13 +22,25 @@ export const DASH = { speed: 550, duration: 0.16, cooldown: 0.75 } as const;
 
 export const RAGE_DECAY_PER_SECOND = 4.2;
 
-const slapReachRadius = 110;
+const slapReachRadius = 110 * 0.8;
 export const HEARING = { minDistance: 22, maxDistance: slapReachRadius } as const;
 
 export const HUMAN_BODY_SCALE = 1.4;
 export const HUMAN_CHEST_OFFSET_Y = 10;
 export const HUMAN_LYING_CHEST_Z = 63;
 export const HUMAN_STANDING_CHEST_Z = 88.9;
+export const HUMAN_FLOOR_CHEST_Z = 22;
+export const WAKE_UP_DURATION = 5;
+export const FALL_ASLEEP_RAGE = 50;
+
+// Anatomy coordinates in the unscaled upright model, with y measured from the soles.
+export const HUMAN_BITE_PARTS = {
+  HEAD: { x: 0, y: 0.94, z: 0.06 },
+  LEFT_HAND: { x: -0.19, y: 0.43, z: 0 },
+  RIGHT_HAND: { x: 0.19, y: 0.43, z: 0 },
+  LEFT_FOOT: { x: -0.09, y: 0.04, z: 0.036 },
+  RIGHT_FOOT: { x: 0.09, y: 0.04, z: 0.036 },
+} as const;
 
 export const HUMAN = {
   maxRage: 100,
@@ -42,7 +60,9 @@ export const HUMAN = {
   slapAimSpread: 24,
   windUpSeconds: { calm: 0.95, furious: 0.33 },
   slapCooldown: { calm: 1.35, furious: 0.42 },
-  biteRadius: 24,
+  biteRadius: 15,
+  slapRetractSeconds: 0.26,
+  bedsideOffset: 80,
   biteCooldown: 0.75,
 } as const;
 

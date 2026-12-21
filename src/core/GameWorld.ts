@@ -1,5 +1,6 @@
 import { getLevel, HUMAN, INITIAL_MOSQUITO_Z, ROOM, SCORE, WORLD } from '../config/constants';
 import { addRage, createHuman, getSlapCenter, hearingIntensity, stepHuman } from './HumanAI';
+import { findBiteTarget } from './HumanBites';
 import type { HumanState, Quadrant } from './HumanAI';
 import { clamp, createFlightState, distance, mosquitoPhysics } from './MosquitoPhysics';
 import type { MosquitoFlightInput, MosquitoFlightState, Vector3 } from './MosquitoPhysics';
@@ -106,8 +107,8 @@ export function stepGameWorld(state: GameWorldState, input: GameWorldInput, delt
     const seconds = Math.min(remaining, WORLD.maxStepSeconds);
     const beforeMove = mosquito.position;
     if (bitePressed && biteCooldownRemaining === 0) {
-      const { nearest, separation } = nearestHuman(beforeMove, humans);
-      if (nearest && separation <= HUMAN.biteRadius) {
+      const nearest = findBiteTarget(humans, beforeMove);
+      if (nearest) {
         humans = humans.map((human) => human === nearest ? addRage(human, HUMAN.biteRage) : human);
         successfulBites++;
         hp = Math.min(WORLD.maxHp, hp + WORLD.biteHealing);

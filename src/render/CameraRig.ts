@@ -1,3 +1,4 @@
+import { CAMERA_ZOOM } from '../config/constants';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { rotateLook } from '../input/FlightControls';
 import { CAMERA_MODES } from './CameraModes';
@@ -14,6 +15,11 @@ export class CameraRig {
   yaw = 0;
   private pitch = -0.2;
   private readonly eye = new Vector3();
+  private readonly zoom = {
+    FIRST_PERSON: CAMERA_ZOOM.FIRST_PERSON.initial as number,
+    THIRD_PERSON: CAMERA_ZOOM.THIRD_PERSON.initial as number,
+    CLOSE_TOP_DOWN: CAMERA_ZOOM.CLOSE_TOP_DOWN.initial as number,
+  };
 
   constructor() {
     this.camera.rotation.order = 'YXZ';
@@ -36,8 +42,18 @@ export class CameraRig {
     this.pitch = next.pitch;
   }
 
-  movementYaw(): number {
-    return this.mode === 'CLOSE_TOP_DOWN' ? topYaw : this.yaw;
+  movementYaw(): number { return this.yaw; }
+
+  aimToward(yaw: number, seconds: number): void {
+    const turn = yaw - this.yaw;
+    const arc = Math.atan2(Math.sin(turn), Math.cos(turn));
+    this.yaw += arc * (1 - Math.exp(-18 * seconds));
+  }
+
+  scroll(pixels: number): void {
+    const { min, max } = CAMERA_ZOOM[this.mode];
+    const next = this.zoom[this.mode] * Math.exp(pixels * CAMERA_ZOOM.wheelSensitivity);
+    this.zoom[this.mode] = Math.min(max, Math.max(min, next));
   }
 
   resize(aspect: number): void {
@@ -48,7 +64,7 @@ export class CameraRig {
   update(position: Vector3, seconds: number, flyover?: Vector3): void {
     let yaw = this.yaw;
     let pitch = this.pitch;
-    let fov = 68;
+    let fov = this.zoom.FIRST_PERSON;
     const attached = !flyover && this.mode === 'FIRST_PERSON';
     if (flyover) {
       this.eye.set(flyover.x + 2.8, 8.85, flyover.z + 6.2);
@@ -58,7 +74,7 @@ export class CameraRig {
     } else if (attached) {
       this.eye.copy(position);
     } else if (this.mode === 'THIRD_PERSON') {
-      const distance = 5.5;
+      const distance = this.zoom.THIRD_PERSON;
       const horizontal = distance * Math.cos(pitch);
       this.eye.set(
         position.x + Math.sin(yaw) * horizontal,
@@ -67,7 +83,7 @@ export class CameraRig {
       );
       fov = 46;
     } else {
-      this.eye.set(position.x * 0.85, position.y * 0.4, position.z * 0.85).add(topOffset);
+      this.eye.set(position.x * 0.85, position.y * 0.4, position.z * 0.85).addScaledVector(topOffset, this.zoom.CLOSE_TOP_DOWN);
       yaw = topYaw;
       pitch = topPitch;
       fov = 42;

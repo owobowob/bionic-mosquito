@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HUMAN, HUMAN_CHEST_OFFSET_Y, HUMAN_LYING_CHEST_Z, ROOM, WORLD } from '../src/config/constants';
+import { HUMAN, HUMAN_CHEST_OFFSET_Y, HUMAN_LYING_CHEST_Z, HUMAN_STANDING_CHEST_Z, ROOM, WORLD } from '../src/config/constants';
 import { createGameWorld, stepGameWorld } from '../src/core/GameWorld';
 import { readScoreRecords, recordVictory } from '../src/ScoreRecords';
 
@@ -29,9 +29,10 @@ describe('five-level campaign', () => {
 
   it('accelerates chasing, threat learning and slap recovery in Level 5', () => {
     const sample = (level: number) => {
-      const world = createGameWorld({ level, humanPositions: [bed], mosquitoPosition: { x: bed.x + 95, y: bed.y + HUMAN_CHEST_OFFSET_Y, z: HUMAN_LYING_CHEST_Z } });
+      const world = createGameWorld({ level, humanPositions: [bed], mosquitoPosition: { x: bed.x + 65, y: bed.y + HUMAN_CHEST_OFFSET_Y, z: HUMAN_STANDING_CHEST_Z } });
       return stepGameWorld({
-        ...world, humans: [{ ...world.humans[0], rage: HUMAN.chaseThreshold + 5, slapCooldown: 1 }],
+        ...world, humans: [{ ...world.humans[0], phase: 'CHASING', rage: HUMAN.chaseThreshold + 5, slapCooldown: 1,
+          position: { ...world.humans[0].position, z: HUMAN_STANDING_CHEST_Z } }],
       }, idle, WORLD.maxStepSeconds).humans[0];
     };
     const normal = sample(4);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HEARING, HUMAN, HUMAN_CHEST_OFFSET_Y, HUMAN_LYING_CHEST_Z, HUMAN_STANDING_CHEST_Z, INITIAL_MOSQUITO_Z, SCORE, WORLD } from '../src/config/constants';
 import { calculateCurrentScore, createGameWorld, stepGameWorld } from '../src/core/GameWorld';
+import { BITE_PARTS, getBitePosition } from '../src/core/HumanBites';
 import { getSlapCenter, getThreatProbabilities } from '../src/core/HumanAI';
 
 const idle = { moveDirection: { x: 0, y: 0, z: 0 }, dashPressed: false };
@@ -56,7 +57,8 @@ describe('game world', () => {
   });
 
   it('heals 50 HP on a successful bite and caps recovery at 100', () => {
-    const world = closeWorld();
+    const initial = closeWorld();
+    const world = { ...initial, mosquito: { ...initial.mosquito, position: getBitePosition(initial.humans[0], 'HEAD') } };
     const bite = { ...idle, bitePressed: true };
     const healed = stepGameWorld({ ...world, hp: 30 }, bite, 0.01);
     expect(healed.hp).toBe(80);
@@ -66,11 +68,28 @@ describe('game world', () => {
     expect(stepGameWorld({ ...far, hp: 30 }, bite, 0.01).hp).toBe(30);
   });
 
+  it('allows only the five bite points and disables bites while waking up', () => {
+    const world = closeWorld();
+    const human = world.humans[0];
+    const tryBite = (position: typeof center, phase = human.phase) => stepGameWorld({
+      ...world, hp: 50, humans: [{ ...human, phase }], mosquito: { ...world.mosquito, position },
+    }, { ...idle, bitePressed: true }, 0.01);
+    for (const part of BITE_PARTS) {
+      const point = getBitePosition(human, part);
+      const hit = tryBite(point);
+      expect(hit.successfulBites).toBe(1);
+      expect(hit.hp).toBe(100);
+      expect(tryBite(point, 'WAKING_UP').hp).toBe(50);
+    }
+    expect(tryBite(center).successfulBites).toBe(0);
+    expect(tryBite({ ...center, z: center.z - 10 }).successfulBites).toBe(0);
+  });
+
   it('counts bites and adds rage while spatial learning stays independent of bites', () => {
     expect(createGameWorld({ level: 1 }).humans).toHaveLength(1);
     expect(createGameWorld({ level: 2 }).humans).toHaveLength(2);
     const world = createGameWorld({
-      mosquitoPosition: { x: 390, y: center.y - 10, z: center.z }, humanPositions: [bed, far],
+      mosquitoPosition: { x: center.x - 2, y: center.y - 42.7, z: center.z + 8.4 }, humanPositions: [bed, far],
     });
     const bite = { ...idle, bitePressed: true };
     const result = stepGameWorld(world, bite, 0.1);
@@ -146,7 +165,8 @@ describe('game world', () => {
       mosquitoPosition: { x: center.x + 60, y: center.y, z: HUMAN_STANDING_CHEST_Z }, humanPositions: [bed],
     });
     const windUp = { offsetX: 25, offsetY: 0, offsetZ: 0, radius: HUMAN.slapRadius, quadrant: 'BOTTOM_RIGHT' as const, progress: 0.94 };
-    const attacker = { ...world.humans[0], phase: 'CHASING' as const, rage: 90, windUp };
+    const attacker = { ...world.humans[0], phase: 'CHASING' as const, rage: 90, windUp,
+      position: { ...center, z: HUMAN_STANDING_CHEST_Z } };
     const growing = stepGameWorld({ ...world, humans: [attacker] }, idle, 0.01);
     const human = growing.humans[0];
     expect(human.windUp?.progress).toBeGreaterThan(windUp.progress);
@@ -169,13 +189,14 @@ describe('game world', () => {
     const windUp = { offsetX: 0, offsetY: 0, offsetZ: 0, radius: HUMAN.slapRadius, quadrant: 'BOTTOM_RIGHT' as const, progress: 0.999 };
     const hit = stepGameWorld({ ...waiting, humans: [{ ...waiting.humans[0], windUp }] }, idle, 0.01);
     expect(hit.currentScore).toBe(calculateCurrentScore(hit.elapsedTime, 0, 50));
-    const bite = stepGameWorld(waiting, { ...idle, bitePressed: true }, 0.01);
+    const position = getBitePosition(waiting.humans[0], 'HEAD');
+    const bite = stepGameWorld({ ...waiting, mosquito: { ...waiting.mosquito, position } }, { ...idle, bitePressed: true }, 0.01);
     expect(bite.currentScore).toBe(calculateCurrentScore(bite.elapsedTime, 1, 0));
   });
 
   it('requires all targets, freezes elapsed time and awards a score at victory', () => {
     const world = createGameWorld({ mosquitoPosition: center, humanPositions: [bed, far] });
-    const prepared = { ...world, humans: [{ ...world.humans[0], rage: 99 }, world.humans[1]] };
+    const prepared = { ...world, humans: [{ ...world.humans[0], phase: 'CHASING' as const, rage: 99 }, world.humans[1]] };
     const ongoing = stepGameWorld(prepared, idle, 0.1);
     expect(ongoing.humans[0].phase).toBe('RAGE_QUIT');
     expect(ongoing.status).toBe('PLAYING');

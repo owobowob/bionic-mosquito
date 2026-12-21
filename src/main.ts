@@ -52,8 +52,11 @@ let carry = 0;
 let lastFrame: number | undefined;
 let time = 0;
 const pointer = new PointerLook(canvas, element('pointer-hint'), {
-  active: () => screen === 'PLAYING' && world.status === 'PLAYING' && !!renderer && renderer.cameraMode !== 'CLOSE_TOP_DOWN',
+  active: () => screen === 'PLAYING' && world.status === 'PLAYING' && !!renderer,
   move: (dx, dy) => renderer?.moveLook(dx, dy),
+  point: (x, y) => { if (renderer?.cameraMode === 'CLOSE_TOP_DOWN') renderer.pointAt(x, y); },
+  clearAim: () => renderer?.clearAim(),
+  zoom: (pixels) => renderer?.zoomBy(pixels),
   pause: () => navigate('PAUSE'),
 });
 
@@ -140,8 +143,7 @@ function updateCrosshair(): void {
 function cycleCamera(): void {
   if (!renderer || screen !== 'PLAYING') return;
   const mode = renderer.cycleCamera();
-  if (mode === 'CLOSE_TOP_DOWN') pointer.release();
-  else pointer.refresh();
+  pointer.refresh();
   updateCrosshair();
   const label = CAMERA_LABELS[mode];
   cameraLabel.textContent = label;
