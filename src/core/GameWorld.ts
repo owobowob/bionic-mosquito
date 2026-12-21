@@ -1,6 +1,6 @@
-import { HUMAN, ROOM, SCORE, WORLD } from '../config/constants';
-import { addRage, createHuman, hearingIntensity, stepHuman } from './HumanAI';
-import type { HumanState, SlapTarget } from './HumanAI';
+import { getLevel, HUMAN, ROOM, SCORE, WORLD } from '../config/constants';
+import { addRage, createHuman, getSlapCenter, hearingIntensity, stepHuman } from './HumanAI';
+import type { HumanState, Quadrant } from './HumanAI';
 import { clamp, createFlightState, distance, mosquitoPhysics } from './MosquitoPhysics';
 import type { MosquitoFlightInput, MosquitoFlightState, Vector2 } from './MosquitoPhysics';
 
@@ -12,7 +12,7 @@ export interface GameWorldInput extends MosquitoFlightInput {
 
 export type WorldAction =
   | { readonly type: 'TURN'; readonly humanId: string }
-  | { readonly type: 'SLAP'; readonly humanId: string; readonly target: SlapTarget; readonly hit: boolean };
+  | { readonly type: 'SLAP'; readonly humanId: string; readonly target: { readonly center: Vector2; readonly quadrant: Quadrant; readonly radius: number }; readonly hit: boolean };
 
 export interface GameWorldState {
   readonly level: number;
@@ -22,6 +22,7 @@ export interface GameWorldState {
   readonly successfulBites: number;
   readonly biteCooldownRemaining: number;
   readonly score: number | null;
+  readonly currentScore: number;
   readonly mosquito: MosquitoFlightState;
   readonly hp: number;
   readonly humans: readonly HumanState[];
@@ -38,16 +39,15 @@ export interface GameWorldOptions {
   readonly randomSeed?: number;
 }
 
-export function calculateScore(elapsedTime: number, successfulBites: number, hp: number): number {
+export function calculateCurrentScore(elapsedTime: number, successfulBites: number, hpLost: number): number {
   const speed = SCORE.speedBonus - SCORE.timePenaltyPerSecond * elapsedTime;
-  const hpLost = WORLD.maxHp - clamp(hp, 0, WORLD.maxHp);
-  const total = SCORE.flawlessBase + speed + SCORE.perBite * successfulBites - SCORE.penaltyPerHpLost * hpLost;
+  const penalty = SCORE.penaltyPerHpLost * clamp(hpLost, 0, WORLD.maxHp);
+  const total = SCORE.flawlessBase + speed + SCORE.perBite * successfulBites - penalty;
   return clamp(Math.round(total), SCORE.min, SCORE.max);
 }
 
 function defaultPositions(level: number): Vector2[] {
-  const index = Math.min(level, WORLD.humanCountByLevel.length) - 1;
-  const count = WORLD.humanCountByLevel[index];
+  const count = getLevel(level).humans;
   return Array.from({ length: count }, (_, i) => ({
     x: ROOM.width * (i + 1) / (count + 1),
     y: ROOM.height / 2,
@@ -85,7 +85,8 @@ export function createGameWorld(options: GameWorldOptions = {}): GameWorldState 
   const mosquito = createFlightState(options.mosquitoPosition ?? { x: ROOM.width / 2, y: ROOM.height / 4 });
   return {
     level, status: 'PLAYING', animationTimer: 0, elapsedTime: 0, successfulBites: 0,
-    biteCooldownRemaining: 0, score: null, mosquito, hp: WORLD.maxHp, humans, targetHumanIds,
+    biteCooldownRemaining: 0, score: null, currentScore: calculateCurrentScore(0, 0, 0),
+    mosquito, hp: WORLD.maxHp, humans, targetHumanIds,
     buzzVolume: hearingIntensity(nearestHuman(mosquito.position, humans).separation),
     actions: [],
   };
@@ -98,6 +99,7 @@ export function stepGameWorld(state: GameWorldState, input: GameWorldInput, delt
   const actions: WorldAction[] = [];
   let remaining = deltaSeconds;
   let bitePressed = input.bitePressed;
+  const difficulty = getLevel(state.level).difficulty;
 
   while (remaining > 0 && status === 'PLAYING') {
     const seconds = Math.min(remaining, WORLD.maxStepSeconds);
@@ -115,15 +117,17 @@ export function stepGameWorld(state: GameWorldState, input: GameWorldInput, delt
     mosquito = mosquitoPhysics.step(mosquito, input, seconds);
 
     humans = humans.map((human) => {
-      const result = stepHuman(human, mosquito.position, seconds);
+      const result = stepHuman(human, mosquito.position, seconds, difficulty);
       let next = result.human;
       for (const action of result.actions) {
         if (action.type === 'TURN') {
           actions.push({ ...action, humanId: human.id });
           continue;
         }
-        const hit = distance(mosquito.position, action.target.center) <= action.target.radius;
-        actions.push({ ...action, humanId: human.id, hit });
+        const { quadrant, radius } = action.target;
+        const center = getSlapCenter(next.position, action.target);
+        const hit = distance(mosquito.position, center) <= radius;
+        actions.push({ type: 'SLAP', target: { center, quadrant, radius }, humanId: human.id, hit });
         if (hit) {
           hp = Math.max(0, hp - WORLD.slapDamage);
           next = addRage(next, HUMAN.landedSlapRage);
@@ -140,13 +144,14 @@ export function stepGameWorld(state: GameWorldState, input: GameWorldInput, delt
       status = 'GAME_OVER';
     } else if (allTargetsQuit) {
       status = 'VICTORY_HELICOPTER';
-      score = calculateScore(elapsedTime, successfulBites, hp);
+      score = calculateCurrentScore(elapsedTime, successfulBites, WORLD.maxHp - hp);
     }
   }
 
   if (status === 'VICTORY_HELICOPTER') animationTimer += remaining;
   return {
     ...state, status, animationTimer, elapsedTime, successfulBites, biteCooldownRemaining, score, mosquito, hp, humans,
+    currentScore: score ?? calculateCurrentScore(elapsedTime, successfulBites, WORLD.maxHp - hp),
     buzzVolume: hearingIntensity(nearestHuman(mosquito.position, humans).separation),
     actions,
   };

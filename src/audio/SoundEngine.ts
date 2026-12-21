@@ -1,5 +1,6 @@
 interface SoundGraph {
   context: AudioContext;
+  master: GainNode;
   buzzGain: GainNode;
   saw: OscillatorNode;
   triangle: OscillatorNode;
@@ -10,6 +11,13 @@ interface SoundGraph {
 export class SoundEngine {
   private graph?: SoundGraph;
   private unlocking?: Promise<void>;
+  private masterVolume = 1;
+
+  setMasterVolume(volume: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, volume));
+    const graph = this.graph;
+    if (graph) graph.master.gain.setTargetAtTime(this.masterVolume * 0.55, graph.context.currentTime, 0.02);
+  }
 
   async unlock(): Promise<void> {
     if (this.unlocking) return this.unlocking;
@@ -24,7 +32,7 @@ export class SoundEngine {
   private async activate(): Promise<void> {
     if (!this.graph) {
       const context = new AudioContext();
-      const master = new GainNode(context, { gain: 0.55 });
+      const master = new GainNode(context, { gain: this.masterVolume * 0.55 });
       master.connect(context.destination);
       const buzzGain = new GainNode(context, { gain: 0 });
       const filter = new BiquadFilterNode(context, { type: 'lowpass', frequency: 1250, Q: 1.1 });
@@ -47,7 +55,7 @@ export class SoundEngine {
       const samples = noise.getChannelData(0);
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       for (const oscillator of [saw, triangle, rotor, pulse]) oscillator.start();
-      this.graph = { context, buzzGain, saw, triangle, rotorGain, noise };
+      this.graph = { context, master, buzzGain, saw, triangle, rotorGain, noise };
     }
     if (this.graph.context.state !== 'running') await this.graph.context.resume();
   }
@@ -66,7 +74,7 @@ export class SoundEngine {
   slap(hit: boolean): void {
     const graph = this.graph;
     if (!graph || graph.context.state !== 'running') return;
-    const { context, noise } = graph;
+    const { context, master, noise } = graph;
     const now = context.currentTime;
     const source = new AudioBufferSourceNode(context, { buffer: noise });
     const filter = new BiquadFilterNode(context, {
@@ -76,7 +84,7 @@ export class SoundEngine {
     envelope.gain.setValueAtTime(0.0001, now);
     envelope.gain.linearRampToValueAtTime(hit ? 0.47 : 0.23, now + 0.008);
     envelope.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
-    source.connect(filter).connect(envelope).connect(context.destination);
+    source.connect(filter).connect(envelope).connect(master);
     source.start(now);
     source.onended = () => {
       source.disconnect();

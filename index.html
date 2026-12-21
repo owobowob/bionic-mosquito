@@ -3,42 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#14141c" />
-    <title>Bionic Mosquito</title>
+    <meta name="theme-color" content="#161723" />
+    <title>仿生蚊子模擬器 3D</title>
   </head>
   <body>
-    <main class="game">
-      <header class="masthead">
-        <div>
-          <h1>Bionic Mosquito</h1>
-          <p>仿生蚊子模擬器</p>
+    <main>
+      <section id="battle" class="battle" aria-label="遊戲區" hidden>
+        <header class="battle-header">
+          <p id="level"></p>
+          <p id="combat-score" class="combat-score"></p>
+          <button type="button" id="pause" class="secondary" aria-label="暫停遊戲">暫停 <kbd>Esc</kbd></button>
+        </header>
+        <div class="stage">
+          <canvas id="room" tabindex="0" aria-label="3D 臥室模擬遊戲"></canvas>
+          <div id="combat-hud" class="combat-hud"></div>
         </div>
-        <p id="level" class="level">第 1 關 · 1 名睡眠者</p>
-      </header>
-      <section class="stage" aria-label="遊戲區">
-        <canvas id="room" width="800" height="600" tabindex="0" aria-label="臥室模擬遊戲">
-          此遊戲需要支援 Canvas 2D 的瀏覽器。
-        </canvas>
-        <div class="overlay" id="overlay">
-          <div class="brief" aria-labelledby="overlay-title">
-            <svg class="emblem" viewBox="0 0 64 48" aria-hidden="true">
-              <path d="M31 24C10 8 3 11 9 23c3 6 12 6 22 3m2-2C54 8 61 11 55 23c-3 6-12 6-22 3" />
-              <path d="M32 10v5m0 22v6m-5-16-8 9m18-9 8 9m-20-14-7-5m21 5 7-5" />
-              <ellipse cx="32" cy="26" rx="5" ry="12" />
-            </svg>
-            <h2 id="overlay-title">點擊畫面啟動神經干擾模擬</h2>
-            <p id="overlay-copy">冒險貼近睡眠者並按 E 叮咬。紅圈填滿前閃開，撐到所有人的怒氣達到 100%。</p>
-            <p id="overlay-score" class="score-summary" hidden></p>
-            <button type="button" id="overlay-button">啟動模擬 <span aria-hidden="true">↗</span></button>
-          </div>
+        <footer class="controls" aria-label="操作方式">
+          <span><kbd>WASD</kbd> <kbd>↑ ↓ ← →</kbd> 移動</span>
+          <span><kbd>Space</kbd> 衝刺</span>
+          <span><kbd>E</kbd> 近身叮咬</span>
+          <span><kbd>R</kbd> 重來</span>
+          <button type="button" id="camera-mode" class="secondary camera-mode" aria-label="切換視角，目前為第三人稱平視"><kbd>V</kbd> 切換視角 · <span id="camera-label">第三人稱平視</span></button>
+        </footer>
+      </section>
+      <section class="overlay" id="overlay">
+        <div class="brief" aria-labelledby="menu-title">
+          <div class="emblem" aria-hidden="true">✦</div>
         </div>
       </section>
-      <footer class="controls" aria-label="操作方式">
-        <span><kbd>WASD</kbd> <kbd>↑ ↓ ← →</kbd> 移動</span>
-        <span><kbd>Space</kbd> 衝刺</span>
-        <span><kbd>E</kbd> 近身叮咬</span>
-        <span><kbd>R</kbd> 重來</span>
-      </footer>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

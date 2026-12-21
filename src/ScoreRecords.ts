@@ -1,44 +1,53 @@
 import { SCORE } from './config/constants';
 
 export interface ScoreRecords {
+  readonly bestScore: number | null;
   readonly bestTime: number | null;
-  readonly highScore: number | null;
+  readonly maxBites: number | null;
 }
 
 type RecordStorage = Pick<Storage, 'getItem' | 'setItem'>;
+const empty: ScoreRecords = { bestScore: null, bestTime: null, maxBites: null };
+const key = (levelId: number) => 'bionic-mosquito.score-records.v2.level-' + levelId;
 
-const key = 'bionic-mosquito.score-records.v1';
-const empty: ScoreRecords = { bestTime: null, highScore: null };
-
-export function readScoreRecords(storage?: RecordStorage): ScoreRecords {
+export function readScoreRecords(levelId: number, storage?: RecordStorage): ScoreRecords {
   try {
-    const raw = storage?.getItem(key);
+    const raw = storage?.getItem(key(levelId));
     if (!raw) return empty;
     const data = JSON.parse(raw) as Partial<ScoreRecords> | null;
+    const score = data?.bestScore;
     const time = data?.bestTime;
-    const score = data?.highScore;
+    const bites = data?.maxBites;
     return {
-      bestTime: typeof time === 'number' && Number.isFinite(time) && time >= 0 ? time : null,
-      highScore: typeof score === 'number' && Number.isInteger(score) && score >= SCORE.min && score <= SCORE.max
+      bestScore: typeof score === 'number' && Number.isInteger(score) && score >= SCORE.min && score <= SCORE.max
         ? score : null,
+      bestTime: typeof time === 'number' && Number.isFinite(time) && time >= 0 ? time : null,
+      maxBites: typeof bites === 'number' && Number.isSafeInteger(bites) && bites >= 0 ? bites : null,
     };
   } catch {
     return empty;
   }
 }
 
+interface VictoryResult {
+  readonly elapsedTime: number;
+  readonly score: number;
+  readonly successfulBites: number;
+}
+
 export function recordVictory(
-  previous: ScoreRecords, elapsedTime: number, score: number, storage?: RecordStorage,
+  levelId: number, previous: ScoreRecords, result: VictoryResult, storage?: RecordStorage,
 ): ScoreRecords {
-  const latest = readScoreRecords(storage);
+  const latest = readScoreRecords(levelId, storage);
   const next = {
-    bestTime: Math.min(previous.bestTime ?? Infinity, latest.bestTime ?? Infinity, elapsedTime),
-    highScore: Math.max(previous.highScore ?? 0, latest.highScore ?? 0, score),
+    bestTime: Math.min(previous.bestTime ?? Infinity, latest.bestTime ?? Infinity, result.elapsedTime),
+    bestScore: Math.max(previous.bestScore ?? 0, latest.bestScore ?? 0, result.score),
+    maxBites: Math.max(previous.maxBites ?? 0, latest.maxBites ?? 0, result.successfulBites),
   };
   try {
-    storage?.setItem(key, JSON.stringify(next));
+    storage?.setItem(key(levelId), JSON.stringify(next));
   } catch {
-    // Keep the session records when browser storage is blocked or full.
+    // The caller retains these session records if storage is unavailable.
   }
   return next;
 }

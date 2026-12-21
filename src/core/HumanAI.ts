@@ -1,4 +1,5 @@
-import { HEARING, HUMAN, ROOM } from '../config/constants';
+import { getLevel, HEARING, HUMAN, RAGE_DECAY_PER_SECOND, ROOM } from '../config/constants';
+import type { HumanDifficulty } from '../config/constants';
 import { clamp, distance } from './MosquitoPhysics';
 import type { Vector2 } from './MosquitoPhysics';
 
@@ -7,9 +8,14 @@ export type Quadrant = (typeof QUADRANTS)[number];
 export type HumanPhase = 'SLEEPING' | 'RESTLESS' | 'SLAPPING' | 'CHASING' | 'RAGE_QUIT';
 
 export interface SlapTarget {
-  readonly center: Vector2;
+  readonly offsetX: number;
+  readonly offsetY: number;
   readonly radius: number;
   readonly quadrant: Quadrant;
+}
+
+export function getSlapCenter(position: Vector2, target: SlapTarget): Vector2 {
+  return { x: position.x + target.offsetX, y: position.y + target.offsetY };
 }
 
 interface WindUp extends SlapTarget {
@@ -67,22 +73,23 @@ export function getThreatProbabilities(human: HumanState): Record<Quadrant, numb
 }
 
 export function addRage(human: HumanState, amount: number): HumanState {
+  if (human.phase === 'RAGE_QUIT') return human;
   const rage = clamp(human.rage + amount, 0, HUMAN.maxRage);
   if (rage === HUMAN.maxRage) return { ...human, rage, phase: 'RAGE_QUIT', windUp: null };
   if (rage > HUMAN.chaseThreshold) return { ...human, rage, phase: 'CHASING' };
   if (rage >= HUMAN.slappingThreshold) return { ...human, rage, phase: 'SLAPPING' };
   if (rage >= HUMAN.restlessThreshold) return { ...human, rage, phase: 'RESTLESS' };
-  return { ...human, rage };
+  return { ...human, rage, phase: 'SLEEPING' };
 }
 
 function updateThreatWeights(
-  human: HumanState, observed: Quadrant | undefined, seconds: number,
+  human: HumanState, observed: Quadrant | undefined, seconds: number, learning: number,
 ): HumanState['threatWeights'] {
   const decay = HUMAN.threatDecayPerSecond;
   const retained = Math.exp(-decay * seconds);
   // Integrate the new evidence and decay together so splitting a dwell into frames preserves the weights.
   const effectiveSeconds = -Math.expm1(-decay * seconds) / decay;
-  const added = HUMAN.dwellWeightPerSecond * effectiveSeconds;
+  const added = HUMAN.dwellWeightPerSecond * effectiveSeconds * learning;
   const prior = HUMAN.priorWeight;
   const weight = (quadrant: Quadrant) =>
     prior + (human.threatWeights[quadrant] - prior) * retained + (observed === quadrant ? added : 0);
@@ -135,15 +142,15 @@ function startWindUp(human: HumanState, separation: number): HumanState {
     ...human, randomSeed,
     windUp: {
       quadrant, radius: HUMAN.slapRadius, progress: 0,
-      center: { x: position.x + sign.x * dx * radius, y: position.y + sign.y * dy * radius },
+      offsetX: sign.x * dx * radius, offsetY: sign.y * dy * radius,
     },
   };
 }
 
-function chase(position: Vector2, target: Vector2, deltaSeconds: number): Vector2 {
+function chase(position: Vector2, target: Vector2, deltaSeconds: number, speed: number): Vector2 {
   const separation = distance(position, target);
   if (separation === 0) return position;
-  const ratio = Math.min(1, HUMAN.chaseSpeed * deltaSeconds / separation);
+  const ratio = Math.min(1, speed * deltaSeconds / separation);
   return {
     x: clamp(position.x + (target.x - position.x) * ratio, 0, ROOM.width),
     y: clamp(position.y + (target.y - position.y) * ratio, 0, ROOM.height),
@@ -151,7 +158,7 @@ function chase(position: Vector2, target: Vector2, deltaSeconds: number): Vector
 }
 
 export function stepHuman(
-  state: HumanState, mosquito: Vector2, deltaSeconds: number,
+  state: HumanState, mosquito: Vector2, deltaSeconds: number, difficulty: HumanDifficulty = getLevel(1).difficulty,
 ): { human: HumanState; actions: readonly HumanAction[] } {
   const actions: HumanAction[] = [];
   if (state.phase === 'RAGE_QUIT' || !Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
@@ -160,12 +167,13 @@ export function stepHuman(
 
   const separation = distance(state.position, mosquito);
   const observed = separation <= HEARING.maxDistance ? getQuadrant(state.position, mosquito) : undefined;
-  const threatWeights = updateThreatWeights(state, observed, deltaSeconds);
-  const intensity = hearingIntensity(separation);
-  let human = addRage({ ...state, threatWeights }, intensity * HUMAN.hearingRagePerSecond * deltaSeconds);
+  const threatWeights = updateThreatWeights(state, observed, deltaSeconds, difficulty.learning);
+  const rageRate = observed === undefined
+    ? -RAGE_DECAY_PER_SECOND * difficulty.rageDecay : hearingIntensity(separation) * HUMAN.hearingRagePerSecond;
+  let human = addRage({ ...state, threatWeights }, rageRate * deltaSeconds);
   if (human.phase === 'RAGE_QUIT') return { human, actions };
   if (human.phase === 'CHASING') {
-    human = { ...human, position: chase(human.position, mosquito, deltaSeconds) };
+    human = { ...human, position: chase(human.position, mosquito, deltaSeconds, HUMAN.chaseSpeed * difficulty.chaseSpeed) };
   }
   const rageRatio = human.rage / HUMAN.maxRage;
   if (human.phase === 'RESTLESS') {
@@ -179,7 +187,7 @@ export function stepHuman(
     const { calm, furious } = HUMAN.windUpSeconds;
     const speed = (1 - rageRatio) / calm + rageRatio / furious;
     const { progress, ...target } = human.windUp;
-    const next = Math.min(1, progress + speed * deltaSeconds);
+    const next = Math.min(1, progress + speed * deltaSeconds / difficulty.windUp);
     if (next === 1) {
       actions.push({ type: 'SLAP', target });
       human = { ...human, windUp: null, slapCooldown: 1 };
@@ -189,7 +197,7 @@ export function stepHuman(
   } else {
     const { calm, furious } = HUMAN.slapCooldown;
     const cooldownSeconds = calm + (furious - calm) * rageRatio;
-    const slapCooldown = Math.max(0, human.slapCooldown - deltaSeconds / cooldownSeconds);
+    const slapCooldown = Math.max(0, human.slapCooldown - deltaSeconds / (cooldownSeconds * difficulty.slapCooldown));
     human = { ...human, slapCooldown };
     const separation = distance(human.position, mosquito);
     if (slapCooldown === 0 && separation <= HUMAN.slapReachRadius) human = startWindUp(human, separation);

@@ -1,0 +1,117 @@
+import * as T from 'three';
+import { ROOM } from '../config/constants';
+import type { Vector2 } from '../core/MosquitoPhysics';
+
+export const SCALE = 0.01;
+export const FLOOR_MARK = 0.05;
+
+export function place(object: T.Object3D, point: Vector2, height: number): void {
+  object.position.set((point.x - ROOM.width / 2) * SCALE, height, (point.y - ROOM.height / 2) * SCALE);
+}
+
+function solid(parent: T.Object3D, geometry: T.BufferGeometry, color: number, x: number, y: number, z: number) {
+  const mesh = new T.Mesh(geometry, new T.MeshStandardMaterial({ color, flatShading: true, roughness: 0.83 }));
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+export function box(parent: T.Object3D, color: number, x: number, y: number, z: number,
+  width: number, height: number, depth: number,
+) {
+  return solid(parent, new T.BoxGeometry(width, height, depth), color, x, y, z);
+}
+
+function gem(parent: T.Object3D, color: number, x: number, y: number, z: number,
+  width: number, height: number, depth: number,
+) {
+  const mesh = solid(parent, new T.IcosahedronGeometry(1, 1), color, x, y, z);
+  mesh.scale.set(width, height, depth);
+  return mesh;
+}
+
+export function buildBed(parent: T.Object3D): void {
+  box(parent, 0x432b2d, 0, 0.15, 0, 1.18, 0.3, 1.54);
+  box(parent, 0x654057, 0, 0.35, -0.72, 1.24, 0.7, 0.12);
+  box(parent, 0xb8a69a, 0, 0.33, 0, 1.1, 0.16, 1.43);
+  box(parent, 0xebd8bd, 0, 0.46, -0.42, 0.74, 0.14, 0.38);
+  box(parent, 0x425c70, 0, 0.43, 0.32, 1.1, 0.1, 0.76);
+  box(parent, 0x76908f, 0, 0.485, 0.03, 1.11, 0.024, 0.14);
+  for (const x of [-0.41, 0.41]) box(parent, 0x648087, x, 0.487, 0.37, 0.025, 0.02, 0.59);
+}
+
+export function buildHuman() {
+  const body = new T.Group();
+  const head = gem(body, 0xe6ac83, 0, 0.94, 0, 0.17, 0.185, 0.163);
+  gem(body, 0x452e31, 0, 1.02, -0.034, 0.174, 0.142, 0.15);
+  for (const side of [-1, 1]) {
+    box(body, 0x573640, side * 0.061, 0.942, 0.146, 0.057, 0.017, 0.024);
+  }
+  gem(body, 0x9a626c, 0, 0.635, 0, 0.22, 0.233, 0.125);
+  const arms = [-1, 1].map((side) => {
+    const arm = new T.Group();
+    arm.position.set(side * 0.19, 0.73, 0);
+    gem(arm, 0xc58977, 0, -0.14, 0, 0.067, 0.192, 0.066);
+    body.add(arm);
+    return arm;
+  });
+  const legs = [-1, 1].map((side) => {
+    const leg = new T.Group();
+    leg.position.set(side * 0.09, 0.46, 0);
+    box(leg, 0x607586, 0, -0.21, 0, 0.13, 0.44, 0.15);
+    box(leg, 0x3b3645, 0, -0.42, 0.036, 0.14, 0.08, 0.22);
+    body.add(leg);
+    return leg;
+  });
+  return { body, head, arms, legs };
+}
+
+export function buildMosquito() {
+  const body = new T.Group();
+  gem(body, 0x274b52, 0, 0, -0.105, 0.09, 0.075, 0.23);
+  gem(body, 0x53b29c, 0, 0, 0.06, 0.115, 0.092, 0.12);
+  gem(body, 0xa3ffe3, 0, 0.025, 0.17, 0.077, 0.067, 0.082);
+  box(body, 0xe2e7bf, 0, 0.02, 0.29, 0.022, 0.023, 0.23);
+  const wings = [-1, 1].map((side) => {
+    const wing = new T.Group();
+    gem(wing, 0x9bcada, side * 0.21, 0.01, -0.045, 0.26, 0.019, 0.096);
+    for (let i = 0; i < 3; i++) {
+      const leg = box(body, 0x5c948e, side * 0.105, -0.043, -0.08 + i * 0.084, 0.16, 0.019, 0.024);
+      leg.rotation.y = side * 0.43;
+    }
+    body.add(wing);
+    return wing;
+  });
+  return { body, wings };
+}
+
+export function buildHelicopter() {
+  const body = new T.Group();
+  gem(body, 0xdf924d, 0, 0, 0, 0.52, 0.35, 0.6);
+  gem(body, 0x375e72, 0, 0.095, 0.295, 0.42, 0.274, 0.37);
+  box(body, 0xab6747, 0, 0.002, -0.73, 0.14, 0.14, 0.92);
+  box(body, 0xdf924d, 0, 0.14, -1.11, 0.12, 0.43, 0.25);
+  for (const side of [-1, 1]) {
+    box(body, 0xd9b99f, side * 0.36, -0.32, 0, 0.06, 0.285, 0.07);
+    box(body, 0xd9b99f, side * 0.36, -0.45, 0, 0.065, 0.06, 1.08);
+  }
+  const rotor = new T.Group();
+  rotor.position.y = 0.46;
+  box(rotor, 0xd3e5dd, 0, 0, 0, 2.55, 0.035, 0.13);
+  box(rotor, 0x799c9c, 0, 0, 0, 0.125, 0.03, 2.05);
+  const tail = new T.Group();
+  tail.position.set(0.095, 0.14, -1.11);
+  box(tail, 0xc6d6d4, 0, 0, 0, 0.03, 0.52, 0.075);
+  box(tail, 0x799c9c, 0, 0, 0, 0.03, 0.075, 0.47);
+  body.add(rotor, tail);
+  return { body, rotor, tail };
+}
+
+export function floorDisc(radius: number, color: number, opacity: number, ring = false) {
+  const geometry = ring ? new T.RingGeometry(radius * 0.95, radius, 64) : new T.CircleGeometry(radius, 64);
+  geometry.rotateX(-Math.PI / 2);
+  const material = new T.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false, depthTest: false });
+  return new T.Mesh(geometry, material);
+}

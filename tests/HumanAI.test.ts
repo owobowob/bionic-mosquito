@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FLIGHT, HEARING, HUMAN, ROOM } from '../src/config/constants';
-import { createHuman, getQuadrant, getThreatProbabilities, stepHuman } from '../src/core/HumanAI';
+import { FLIGHT, HEARING, HUMAN, RAGE_DECAY_PER_SECOND, ROOM } from '../src/config/constants';
+import { createHuman, getQuadrant, getSlapCenter, getThreatProbabilities, stepHuman } from '../src/core/HumanAI';
 import { distance } from '../src/core/MosquitoPhysics';
 
 const center = { x: 400, y: 300 };
@@ -33,8 +33,8 @@ describe('human AI', () => {
       const initial = sleeper(Math.imul(i, 2654435761) >>> 0);
       const base = stepHuman(initial, upperLeft, 0.01).human.windUp!;
       const sample = stepHuman({ ...initial, threatWeights: trained.threatWeights }, upperLeft, 0.01).human.windUp!;
-      expect(getQuadrant(center, sample.center)).toBe(sample.quadrant);
-      expect(distance(center, sample.center) + sample.radius).toBeLessThanOrEqual(HUMAN.slapReachRadius + 1e-10);
+      expect(getQuadrant(center, getSlapCenter(center, sample))).toBe(sample.quadrant);
+      expect(distance(center, getSlapCenter(center, sample)) + sample.radius).toBeLessThanOrEqual(HUMAN.slapReachRadius + 1e-10);
       initialSelections += Number(base.quadrant === 'TOP_LEFT');
       trainedSelections += Number(sample.quadrant === 'TOP_LEFT');
     }
@@ -61,7 +61,8 @@ describe('human AI', () => {
     const target = { x: 410, y: 300 };
     const calm = stepHuman(sleeper(), target, 0.001).human;
     const far = { x: 0, y: 0 };
-    const progress = (rage: number) => stepHuman({ ...calm, rage }, far, 0.1).human.windUp!.progress;
+    const edge = { x: center.x + HEARING.maxDistance, y: center.y };
+    const progress = (rage: number) => stepHuman({ ...calm, rage }, edge, 0.1).human.windUp!.progress;
     expect(progress(70)).toBeGreaterThan(progress(0));
     expect(progress(35)).toBeCloseTo((progress(0) + progress(70)) / 2);
 
@@ -70,14 +71,28 @@ describe('human AI', () => {
       .toBeLessThan(stepHuman(cooling, far, 0.1).human.slapCooldown);
   });
 
+  it('decays outside hearing range, de-escalates phases, and locks rage quit', () => {
+    const outside = { x: center.x + HEARING.maxDistance + 1, y: center.y };
+    const restless = { ...sleeper(), phase: 'RESTLESS' as const, rage: 31 };
+    const calmer = stepHuman(restless, outside, 1).human;
+    expect(calmer.rage).toBeCloseTo(31 - RAGE_DECAY_PER_SECOND);
+    expect(calmer.phase).toBe('SLEEPING');
+    expect(stepHuman(calmer, outside, 10).human.rage).toBe(0);
+    const escaped = { ...sleeper(), phase: 'RAGE_QUIT' as const, rage: 100 };
+    expect(stepHuman(escaped, outside, 10).human).toBe(escaped);
+    const edge = { x: outside.x - 1, y: center.y };
+    expect(stepHuman(restless, edge, 1).human.rage).toBe(31);
+  });
+
   it('leaves the fixed bed above 75 rage and pursues at 85% flight speed within the room', () => {
     const far = { x: ROOM.width + 100, y: center.y };
     const waiting = stepHuman({ ...sleeper(), rage: 75 }, far, 0.1).human;
     expect(waiting.position).toEqual(center);
-    const pursuit = stepHuman({ ...waiting, rage: 75.01 }, far, 0.1).human;
+    const pursuit = stepHuman({ ...waiting, rage: 90 }, far, 0.1).human;
     expect(pursuit.phase).toBe('CHASING');
     expect(pursuit.position.x).toBeCloseTo(center.x + FLIGHT.maxSpeed * 0.85 * 0.1);
     expect(pursuit.bedPosition).toEqual(center);
-    expect(stepHuman(pursuit, far, 5).human.position.x).toBe(ROOM.width);
+    const nearWall = { ...pursuit, position: { x: ROOM.width - 5, y: center.y } };
+    expect(stepHuman(nearWall, far, 0.1).human.position.x).toBe(ROOM.width);
   });
 });

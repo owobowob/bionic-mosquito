@@ -9,6 +9,8 @@ export const FLIGHT = {
 // Cooldown starts when the dash ends.
 export const DASH = { speed: 550, duration: 0.16, cooldown: 0.75 } as const;
 
+export const RAGE_DECAY_PER_SECOND = 4.2;
+
 const slapReachRadius = 110;
 export const HEARING = { minDistance: 22, maxDistance: slapReachRadius } as const;
 
@@ -34,11 +36,33 @@ export const HUMAN = {
   biteCooldown: 0.75,
 } as const;
 
+const standardDifficulty = { windUp: 1, rageDecay: 1, chaseSpeed: 1, slapCooldown: 1, learning: 1 };
+
+export const LEVELS = [
+  { name: '入門臥室', humans: 1, label: '入門', difficulty: standardDifficulty },
+  { name: '雙人房', humans: 2, label: '普通', difficulty: standardDifficulty },
+  {
+    name: '警覺雙人房', humans: 2, label: '警覺強化',
+    difficulty: { ...standardDifficulty, windUp: 0.75, rageDecay: 1.4 },
+  },
+  { name: '三人套房', humans: 3, label: '困難', difficulty: standardDifficulty },
+  {
+    name: '終極大寢室', humans: 4, label: '極限',
+    difficulty: { ...standardDifficulty, chaseSpeed: 1.18, slapCooldown: 0.65, learning: 1.5 },
+  },
+] as const;
+
+export type HumanDifficulty = Readonly<typeof standardDifficulty>;
+
+export function getLevel(level: number) {
+  return LEVELS[Math.min(level, LEVELS.length) - 1];
+}
+
 export const WORLD = {
   maxHp: 100,
   slapDamage: 50,
-  humanCountByLevel: [1, 2],
   maxStepSeconds: 1 / 60,
+  victorySeconds: 4.9,
 } as const;
 
 export const SCORE = {

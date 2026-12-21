@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HEARING, HUMAN, SCORE, WORLD } from '../src/config/constants';
-import { calculateScore, createGameWorld, stepGameWorld } from '../src/core/GameWorld';
-import { getThreatProbabilities } from '../src/core/HumanAI';
+import { calculateCurrentScore, createGameWorld, stepGameWorld } from '../src/core/GameWorld';
+import { getSlapCenter, getThreatProbabilities } from '../src/core/HumanAI';
 
 const idle = { moveDirection: { x: 0, y: 0 }, dashPressed: false };
 const center = { x: 400, y: 300 };
@@ -53,7 +53,8 @@ describe('game world', () => {
     const windUp = growing.humans[0].windUp!;
     expect(windUp.progress).toBeGreaterThan(0);
     expect(windUp.progress).toBeLessThan(1);
-    expect(windUp.center).toEqual(started.humans[0].windUp?.center);
+    expect(windUp.offsetX).toBe(started.humans[0].windUp?.offsetX);
+    expect(windUp.offsetY).toBe(started.humans[0].windUp?.offsetY);
     expect(growing.hp).toBe(100);
     expect(growing.actions).toEqual([]);
 
@@ -61,7 +62,7 @@ describe('game world', () => {
     expect(impact.hp).toBe(50);
     expect(impact.actions).toContainEqual({
       type: 'SLAP', humanId: 'human-1', hit: true,
-      target: { center: windUp.center, quadrant: windUp.quadrant, radius: windUp.radius },
+      target: { center: getSlapCenter(center, windUp), quadrant: windUp.quadrant, radius: windUp.radius },
     });
     expect(impact.humans[0].windUp).toBeNull();
     expect(stepGameWorld(impact, idle, 0.1).hp).toBe(50);
@@ -70,7 +71,7 @@ describe('game world', () => {
   it('counts the full circle boundary as a hit and the point just outside as a miss', () => {
     const world = closeWorld();
     const human = world.humans[0];
-    const target = { center, radius: HUMAN.slapRadius, quadrant: 'BOTTOM_RIGHT' as const };
+    const target = { offsetX: 0, offsetY: 0, radius: HUMAN.slapRadius, quadrant: 'BOTTOM_RIGHT' as const };
     const resolve = (offset: number) => stepGameWorld({
       ...world,
       mosquito: { ...world.mosquito, position: { x: center.x + offset, y: center.y } },
@@ -80,7 +81,7 @@ describe('game world', () => {
     expect(resolve(target.radius + 0.001).hp).toBe(100);
   });
 
-  it('uses the locked center at impact, records misses, and clamps fatal damage to zero', () => {
+  it('resolves the telegraph at impact, records misses, and clamps fatal damage to zero', () => {
     const started = stepGameWorld(closeWorld(), idle, WORLD.maxStepSeconds);
     const human = started.humans[0];
     const ready = { ...started, humans: [{ ...human, windUp: { ...human.windUp!, progress: 0.999 } }] };
@@ -98,6 +99,38 @@ describe('game world', () => {
     expect(hit.score).toBeNull();
   });
 
+  it('moves an active slap with the chaser and resolves impact at the shifted center', () => {
+    const world = createGameWorld({
+      mosquitoPosition: { x: center.x + 60, y: center.y }, humanPositions: [center],
+    });
+    const windUp = { offsetX: 25, offsetY: 0, radius: HUMAN.slapRadius, quadrant: 'BOTTOM_RIGHT' as const, progress: 0.94 };
+    const attacker = { ...world.humans[0], phase: 'CHASING' as const, rage: 90, windUp };
+    const growing = stepGameWorld({ ...world, humans: [attacker] }, idle, 0.01);
+    const human = growing.humans[0];
+    expect(human.windUp?.progress).toBeGreaterThan(windUp.progress);
+    expect(getSlapCenter(human.position, human.windUp!).x - getSlapCenter(center, windUp).x)
+      .toBeCloseTo(human.position.x - center.x);
+    expect(growing.hp).toBe(100);
+    const impact = stepGameWorld(growing, idle, WORLD.maxStepSeconds);
+    expect(impact.hp).toBe(50);
+    expect(impact.actions[0]).toMatchObject({
+      type: 'SLAP', hit: true,
+      target: { center: getSlapCenter(impact.humans[0].position, windUp) },
+    });
+  });
+
+  it('updates the live score before victory and includes damage in the same step', () => {
+    const world = closeWorld();
+    const waiting = stepGameWorld(world, idle, 0.25);
+    expect(waiting.score).toBeNull();
+    expect(waiting.currentScore).toBeLessThan(world.currentScore);
+    const windUp = { offsetX: 0, offsetY: 0, radius: HUMAN.slapRadius, quadrant: 'BOTTOM_RIGHT' as const, progress: 0.999 };
+    const hit = stepGameWorld({ ...waiting, humans: [{ ...waiting.humans[0], windUp }] }, idle, 0.01);
+    expect(hit.currentScore).toBe(calculateCurrentScore(hit.elapsedTime, 0, 50));
+    const bite = stepGameWorld(waiting, { ...idle, bitePressed: true }, 0.01);
+    expect(bite.currentScore).toBe(calculateCurrentScore(bite.elapsedTime, 1, 0));
+  });
+
   it('requires all targets, freezes elapsed time and awards a score at victory', () => {
     const world = createGameWorld({ mosquitoPosition: center, humanPositions: [center, far] });
     const prepared = { ...world, humans: [{ ...world.humans[0], rage: 99 }, world.humans[1]] };
@@ -108,7 +141,7 @@ describe('game world', () => {
       ...prepared, successfulBites: 2, targetHumanIds: [world.humans[0].id],
     }, idle, 0.1);
     expect(victory.status).toBe('VICTORY_HELICOPTER');
-    expect(victory.score).toBe(calculateScore(victory.elapsedTime, 2, victory.hp));
+    expect(victory.score).toBe(calculateCurrentScore(victory.elapsedTime, 2, WORLD.maxHp - victory.hp));
     expect(victory.elapsedTime + victory.animationTimer).toBeCloseTo(0.1);
     const animation = stepGameWorld(victory, idle, 0.5);
     expect(animation.animationTimer).toBeCloseTo(victory.animationTimer + 0.5);
@@ -116,12 +149,12 @@ describe('game world', () => {
   });
 
   it('deducts 35 points per HP lost, rewards speed and bites, and clamps both ends', () => {
-    expect(calculateScore(20, 2, 100)).toBe(6700);
-    expect(calculateScore(20, 2, 50)).toBe(4950);
-    expect(calculateScore(20, 2, 0)).toBe(3200);
-    expect(calculateScore(19, 2, 50)).toBe(5130);
-    expect(calculateScore(20, 3, 50)).toBe(5600);
-    expect(calculateScore(120, 0, 0)).toBe(SCORE.min);
-    expect(calculateScore(1, 8, 100)).toBe(SCORE.max);
+    expect(calculateCurrentScore(20, 2, 0)).toBe(6700);
+    expect(calculateCurrentScore(20, 2, 50)).toBe(4950);
+    expect(calculateCurrentScore(20, 2, 100)).toBe(3200);
+    expect(calculateCurrentScore(19, 2, 50)).toBe(5130);
+    expect(calculateCurrentScore(20, 3, 50)).toBe(5600);
+    expect(calculateCurrentScore(120, 0, 0)).toBe(SCORE.min);
+    expect(calculateCurrentScore(1, 8, 0)).toBe(SCORE.max);
   });
 });
