@@ -1,8 +1,8 @@
-import { getLevel, HUMAN, ROOM, SCORE, WORLD } from '../config/constants';
+import { getLevel, HUMAN, INITIAL_MOSQUITO_Z, ROOM, SCORE, WORLD } from '../config/constants';
 import { addRage, createHuman, getSlapCenter, hearingIntensity, stepHuman } from './HumanAI';
 import type { HumanState, Quadrant } from './HumanAI';
 import { clamp, createFlightState, distance, mosquitoPhysics } from './MosquitoPhysics';
-import type { MosquitoFlightInput, MosquitoFlightState, Vector2 } from './MosquitoPhysics';
+import type { MosquitoFlightInput, MosquitoFlightState, Vector3 } from './MosquitoPhysics';
 
 export type GameStatus = 'PLAYING' | 'VICTORY_HELICOPTER' | 'GAME_OVER';
 
@@ -12,7 +12,7 @@ export interface GameWorldInput extends MosquitoFlightInput {
 
 export type WorldAction =
   | { readonly type: 'TURN'; readonly humanId: string }
-  | { readonly type: 'SLAP'; readonly humanId: string; readonly target: { readonly center: Vector2; readonly quadrant: Quadrant; readonly radius: number }; readonly hit: boolean };
+  | { readonly type: 'SLAP'; readonly humanId: string; readonly target: { readonly center: Vector3; readonly quadrant: Quadrant; readonly radius: number }; readonly hit: boolean };
 
 export interface GameWorldState {
   readonly level: number;
@@ -33,8 +33,8 @@ export interface GameWorldState {
 
 export interface GameWorldOptions {
   readonly level?: number;
-  readonly mosquitoPosition?: Vector2;
-  readonly humanPositions?: readonly Vector2[];
+  readonly mosquitoPosition?: Vector3;
+  readonly humanPositions?: readonly Vector3[];
   readonly targetHumanIds?: readonly string[];
   readonly randomSeed?: number;
 }
@@ -46,15 +46,16 @@ export function calculateCurrentScore(elapsedTime: number, successfulBites: numb
   return clamp(Math.round(total), SCORE.min, SCORE.max);
 }
 
-function defaultPositions(level: number): Vector2[] {
+function defaultPositions(level: number): Vector3[] {
   const count = getLevel(level).humans;
   return Array.from({ length: count }, (_, i) => ({
     x: ROOM.width * (i + 1) / (count + 1),
     y: ROOM.height / 2,
+    z: 0,
   }));
 }
 
-function nearestHuman(position: Vector2, humans: readonly HumanState[]) {
+function nearestHuman(position: Vector3, humans: readonly HumanState[]) {
   let nearest: HumanState | undefined;
   let separation = Infinity;
   for (const human of humans) {
@@ -82,7 +83,7 @@ export function createGameWorld(options: GameWorldOptions = {}): GameWorldState 
     throw new RangeError('Victory targets must identify at least one configured human');
   }
 
-  const mosquito = createFlightState(options.mosquitoPosition ?? { x: ROOM.width / 2, y: ROOM.height / 4 });
+  const mosquito = createFlightState(options.mosquitoPosition ?? { x: ROOM.width / 2, y: ROOM.height / 4, z: INITIAL_MOSQUITO_Z });
   return {
     level, status: 'PLAYING', animationTimer: 0, elapsedTime: 0, successfulBites: 0,
     biteCooldownRemaining: 0, score: null, currentScore: calculateCurrentScore(0, 0, 0),
@@ -109,6 +110,7 @@ export function stepGameWorld(state: GameWorldState, input: GameWorldInput, delt
       if (nearest && separation <= HUMAN.biteRadius) {
         humans = humans.map((human) => human === nearest ? addRage(human, HUMAN.biteRage) : human);
         successfulBites++;
+        hp = Math.min(WORLD.maxHp, hp + WORLD.biteHealing);
         biteCooldownRemaining = HUMAN.biteCooldown;
       }
     }

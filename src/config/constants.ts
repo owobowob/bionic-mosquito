@@ -1,9 +1,14 @@
+export const ROOM_HEIGHT = 300;
+export const INITIAL_MOSQUITO_Z = 120;
+export const MOUSE_SENSITIVITY = 0.0025;
+
 export const ROOM = { width: 800, height: 600 } as const;
 
 export const FLIGHT = {
   acceleration: 1400,
   damping: 5,
   maxSpeed: 220,
+  maxVerticalSpeed: 160,
 } as const;
 
 // Cooldown starts when the dash ends.
@@ -13,6 +18,11 @@ export const RAGE_DECAY_PER_SECOND = 4.2;
 
 const slapReachRadius = 110;
 export const HEARING = { minDistance: 22, maxDistance: slapReachRadius } as const;
+
+export const HUMAN_BODY_SCALE = 1.4;
+export const HUMAN_CHEST_OFFSET_Y = 10;
+export const HUMAN_LYING_CHEST_Z = 63;
+export const HUMAN_STANDING_CHEST_Z = 88.9;
 
 export const HUMAN = {
   maxRage: 100,
@@ -60,6 +70,7 @@ export function getLevel(level: number) {
 
 export const WORLD = {
   maxHp: 100,
+  biteHealing: 50,
   slapDamage: 50,
   maxStepSeconds: 1 / 60,
   victorySeconds: 4.9,

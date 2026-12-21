@@ -1,11 +1,11 @@
 import * as T from 'three';
-import { ROOM } from '../config/constants';
-import type { Vector2 } from '../core/MosquitoPhysics';
+import { HUMAN_BODY_SCALE, HUMAN_STANDING_CHEST_Z, ROOM } from '../config/constants';
+import type { Vector3 } from '../core/MosquitoPhysics';
 
 export const SCALE = 0.01;
 export const FLOOR_MARK = 0.05;
 
-export function place(object: T.Object3D, point: Vector2, height: number): void {
+export function place(object: T.Object3D, point: Vector3, height = point.z * SCALE): void {
   object.position.set((point.x - ROOM.width / 2) * SCALE, height, (point.y - ROOM.height / 2) * SCALE);
 }
 
@@ -33,36 +33,52 @@ function gem(parent: T.Object3D, color: number, x: number, y: number, z: number,
 }
 
 export function buildBed(parent: T.Object3D): void {
-  box(parent, 0x432b2d, 0, 0.15, 0, 1.18, 0.3, 1.54);
-  box(parent, 0x654057, 0, 0.35, -0.72, 1.24, 0.7, 0.12);
-  box(parent, 0xb8a69a, 0, 0.33, 0, 1.1, 0.16, 1.43);
-  box(parent, 0xebd8bd, 0, 0.46, -0.42, 0.74, 0.14, 0.38);
-  box(parent, 0x425c70, 0, 0.43, 0.32, 1.1, 0.1, 0.76);
+  box(parent, 0x432b2d, 0, 0.15, 0.16, 1.18, 0.3, 1.86);
+  box(parent, 0x654057, 0, 0.35, -0.72, 1.24, 0.7, 0.12).name = 'headboard';
+  box(parent, 0xb8a69a, 0, 0.33, 0.16, 1.1, 0.16, 1.76);
+  box(parent, 0xebd8bd, 0, 0.445, -0.42, 0.74, 0.13, 0.38).name = 'pillow';
+  box(parent, 0x425c70, 0, 0.43, 0.48, 1.1, 0.1, 1.04);
   box(parent, 0x76908f, 0, 0.485, 0.03, 1.11, 0.024, 0.14);
   for (const x of [-0.41, 0.41]) box(parent, 0x648087, x, 0.487, 0.37, 0.025, 0.02, 0.59);
 }
 
+const hipHeight = 0.46;
+const soleFront = 0.146;
+const soleBack = -0.074;
+
+export function poseLeg(leg: T.Group, stride: number): void {
+  leg.rotation.x = stride;
+  const sin = Math.sin(stride);
+  const soleDepth = hipHeight * Math.cos(stride) + Math.max(soleFront * sin, soleBack * sin);
+  leg.position.y = Math.max(hipHeight, soleDepth);
+}
+
 export function buildHuman() {
   const body = new T.Group();
-  const head = gem(body, 0xe6ac83, 0, 0.94, 0, 0.17, 0.185, 0.163);
-  gem(body, 0x452e31, 0, 1.02, -0.034, 0.174, 0.142, 0.15);
+  body.scale.setScalar(HUMAN_BODY_SCALE);
+  const anatomy = new T.Group();
+  const chest = HUMAN_STANDING_CHEST_Z * SCALE / HUMAN_BODY_SCALE;
+  anatomy.position.y = -chest;
+  body.add(anatomy);
+  const head = gem(anatomy, 0xe6ac83, 0, 0.94, 0.06, 0.17, 0.185, 0.163);
+  gem(anatomy, 0x452e31, 0, 1.02, 0.056, 0.174, 0.142, 0.15);
   for (const side of [-1, 1]) {
-    box(body, 0x573640, side * 0.061, 0.942, 0.146, 0.057, 0.017, 0.024);
+    box(anatomy, 0x573640, side * 0.061, 0.942, 0.206, 0.057, 0.017, 0.024);
   }
-  gem(body, 0x9a626c, 0, 0.635, 0, 0.22, 0.233, 0.125);
+  gem(anatomy, 0x9a626c, 0, chest, 0, 0.22, 0.233, 0.125);
   const arms = [-1, 1].map((side) => {
     const arm = new T.Group();
     arm.position.set(side * 0.19, 0.73, 0);
     gem(arm, 0xc58977, 0, -0.14, 0, 0.067, 0.192, 0.066);
-    body.add(arm);
+    anatomy.add(arm);
     return arm;
   });
   const legs = [-1, 1].map((side) => {
     const leg = new T.Group();
-    leg.position.set(side * 0.09, 0.46, 0);
+    leg.position.set(side * 0.09, hipHeight, 0);
     box(leg, 0x607586, 0, -0.21, 0, 0.13, 0.44, 0.15);
     box(leg, 0x3b3645, 0, -0.42, 0.036, 0.14, 0.08, 0.22);
-    body.add(leg);
+    anatomy.add(leg);
     return leg;
   });
   return { body, head, arms, legs };
@@ -107,6 +123,12 @@ export function buildHelicopter() {
   box(tail, 0x799c9c, 0, 0, 0, 0.03, 0.075, 0.47);
   body.add(rotor, tail);
   return { body, rotor, tail };
+}
+
+export function sphereEffect(radius: number, color: number, opacity: number, wireframe = false) {
+  const geometry = new T.SphereGeometry(radius, 24, 16);
+  const material = new T.MeshBasicMaterial({ color, opacity, wireframe, transparent: true, depthWrite: false });
+  return new T.Mesh(geometry, material);
 }
 
 export function floorDisc(radius: number, color: number, opacity: number, ring = false) {

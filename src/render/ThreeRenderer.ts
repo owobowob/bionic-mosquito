@@ -1,12 +1,12 @@
 import * as T from 'three';
-import { HEARING, HUMAN } from '../config/constants';
+import { HEARING, HUMAN, HUMAN_LYING_CHEST_Z } from '../config/constants';
 import type { GameWorldState, WorldAction } from '../core/GameWorld';
 import { getSlapCenter } from '../core/HumanAI';
 import type { HumanState } from '../core/HumanAI';
 import { distance } from '../core/MosquitoPhysics';
 import { CameraRig } from './CameraRig';
 import { CombatHud } from './CombatHud';
-import { buildBed, buildHelicopter, buildHuman, buildMosquito, floorDisc, FLOOR_MARK, place, SCALE } from './ThreeModels';
+import { buildBed, buildHelicopter, buildHuman, buildMosquito, floorDisc, FLOOR_MARK, place, poseLeg, SCALE, sphereEffect } from './ThreeModels';
 import { buildRoom } from './ThreeSceneSetup';
 
 function ease(value: number): number {
@@ -19,9 +19,9 @@ function createResident(root: T.Group, human: HumanState) {
   place(bed, human.bedPosition, 0);
   buildBed(bed);
   const actor = buildHuman();
-  const alert = floorDisc(HEARING.maxDistance * SCALE, 0xe5b3a3, 0.46, true);
-  const outline = floorDisc(HUMAN.slapRadius * SCALE, 0xff9a88, 0.98, true);
-  const fill = floorDisc(HUMAN.slapRadius * SCALE, 0xff445e, 0.65);
+  const alert = sphereEffect(HEARING.maxDistance * SCALE, 0xe5b3a3, 0.19, true);
+  const outline = sphereEffect(HUMAN.slapRadius * SCALE, 0xff9a88, 0.62, true);
+  const fill = sphereEffect(HUMAN.slapRadius * SCALE, 0xff445e, 0.62);
   alert.renderOrder = 1;
   fill.renderOrder = 2;
   outline.renderOrder = 3;
@@ -43,7 +43,8 @@ export class ThreeRenderer {
   private readonly helicopter = buildHelicopter();
   private readonly hud: CombatHud;
   private residents: ReturnType<typeof createResident>[] = [];
-  private readonly impacts: { ring: ReturnType<typeof floorDisc>; at: number }[] = [];
+  private readonly impacts: { ring: ReturnType<typeof sphereEffect>; at: number }[] = [];
+  private readonly headAnchor = new T.Vector3();
   private width = 0;
   private height = 0;
 
@@ -64,13 +65,18 @@ export class ThreeRenderer {
     return this.rig.cycle();
   }
 
+  get cameraMode() { return this.rig.mode; }
+
+  moveLook(dx: number, dy: number): void { this.rig.look(dx, dy); }
+  movementYaw(): number { return this.rig.movementYaw(); }
+
   reset(world: GameWorldState): void {
-    this.rig.reset();
     this.lastCameraTime = 0;
     const spawn = world.mosquito.position;
     const nearest = world.humans.reduce((best, human) =>
       distance(spawn, human.position) < distance(spawn, best.position) ? human : best);
     this.facing = Math.atan2(nearest.position.x - spawn.x, nearest.position.y - spawn.y);
+    this.rig.reset(this.facing + Math.PI);
     this.actors.traverse((object) => {
       if (object instanceof T.Mesh) {
         object.geometry.dispose();
@@ -86,8 +92,8 @@ export class ThreeRenderer {
 
   effect(action: WorldAction, time: number): void {
     if (action.type !== 'SLAP') return;
-    const ring = floorDisc(action.target.radius * SCALE, action.hit ? 0xffcfb0 : 0xef5267, 0.82, true);
-    place(ring, action.target.center, FLOOR_MARK + 0.004);
+    const ring = sphereEffect(action.target.radius * SCALE, action.hit ? 0xffcfb0 : 0xef5267, 0.82, true);
+    place(ring, action.target.center);
     ring.renderOrder = 4;
     this.impacts.push({ ring, at: time });
     this.actors.add(ring);
@@ -116,7 +122,7 @@ export class ThreeRenderer {
       const t = world.animationTimer;
       board = ease((t - 1.43) / 0.91);
       const ascend = ease((t - 2.36) / 1.8);
-      place(body, pickup, 0.89 + 6.2 * (1 - ease(t / 1.43)) + 10 * ascend);
+      place(body, { ...pickup, z: 0 }, 0.89 + 6.2 * (1 - ease(t / 1.43)) + 10 * ascend);
       body.rotation.y = -0.42 + ascend * 0.75;
       rotor.rotation.y = time * 37;
       tail.rotation.x = time * 49;
@@ -132,10 +138,10 @@ export class ThreeRenderer {
     const { velocity } = world.mosquito;
     const speed = Math.hypot(velocity.x, velocity.y);
     if (speed > 1) this.facing = Math.atan2(velocity.x, velocity.y);
-    place(mosquitoBody, mosquito, 1.04 + Math.sin(time * 13) * 0.032);
+    place(mosquitoBody, mosquito);
     const delta = Math.min(0.1, time - this.lastCameraTime);
     this.lastCameraTime = time;
-    this.rig.update(mosquitoBody.position, this.facing, delta, helicopter.visible ? helicopter.position : undefined);
+    this.rig.update(mosquitoBody.position, delta, helicopter.visible ? helicopter.position : undefined);
     const camera = this.rig.camera;
     this.walls.northWall.visible = camera.position.z >= -3.01;
     this.walls.westWall.visible = camera.position.x >= -4.01;
@@ -148,41 +154,40 @@ export class ThreeRenderer {
       const { body, head, arms, legs, alert, outline, fill } = resident;
       const escaped = human.phase === 'RAGE_QUIT';
       const chasing = human.phase === 'CHASING';
-      const standing = chasing || distance(human.position, human.bedPosition) > 7 || escaped;
+      const standing = human.position.z !== HUMAN_LYING_CHEST_Z;
       body.visible = !escaped || (helicopter.visible && board < 1);
       body.rotation.x = standing ? 0 : -Math.PI / 2;
       body.rotation.y = chasing ? Math.atan2(mosquito.x - human.position.x, mosquito.y - human.position.y) : 0;
-      place(body, human.position, standing ? 0.02 : 0.53);
+      place(body, human.position);
       const stride = chasing ? Math.sin(time * 18) * 0.53 : 0;
       arms.forEach((arm, i) => { arm.rotation.x = chasing ? -0.75 + stride * (i ? 1 : -1) : 0; });
-      legs.forEach((leg, i) => { leg.rotation.x = stride * (i ? -1 : 1); });
+      legs.forEach((leg, i) => poseLeg(leg, stride * (i ? -1 : 1)));
       head.material.color.setHex(chasing ? 0xff806b : 0xe6ac83);
       if (escaped && helicopter.visible) {
         body.position.lerp(helicopter.position, board);
         body.position.y += Math.sin(board * Math.PI) * 0.8;
       }
       alert.visible = !escaped;
-      place(alert, human.position, FLOOR_MARK);
+      place(alert, human.position);
       const separation = distance(human.position, mosquito);
       alert.material.color.setHex(chasing ? 0xff7b70 : separation <= HEARING.maxDistance ? 0xedbb86 : 0xb3b9d2);
       outline.visible = fill.visible = !!human.windUp && world.status === 'PLAYING';
       if (human.windUp && outline.visible) {
         const center = getSlapCenter(human.position, human.windUp);
-        place(outline, center, FLOOR_MARK);
-        place(fill, center, FLOOR_MARK);
+        place(outline, center);
+        place(fill, center);
         const progress = human.windUp.progress;
-        fill.scale.set(progress, 1, progress);
+        fill.scale.setScalar(progress);
       }
-      const anchor = body.position.clone();
-      if (!standing) anchor.z -= 0.72;
-      this.hud.project(human, anchor, camera, standing ? 1.24 : 0.28, !escaped);
+      head.getWorldPosition(this.headAnchor);
+      this.hud.project(human, this.headAnchor, camera, standing ? 0.39 : 0.34, !escaped);
       biteReady ||= !escaped && separation <= HUMAN.biteRadius;
     });
 
     const alive = world.status !== 'GAME_OVER';
     this.mosquitoShadow.visible = this.mosquitoMarker.visible = alive;
     mosquitoBody.visible = alive && (helicopter.visible || this.rig.mode !== 'FIRST_PERSON');
-    mosquitoBody.rotation.y = this.facing;
+    mosquitoBody.rotation.y = this.rig.mode === 'CLOSE_TOP_DOWN' ? this.facing : this.rig.yaw + Math.PI;
     mosquitoBody.rotation.x = Math.min(speed / 850, 0.35);
     place(this.mosquitoShadow, mosquito, FLOOR_MARK);
     place(this.mosquitoMarker, mosquito, FLOOR_MARK);

@@ -1,25 +1,43 @@
-import { Matrix4, PerspectiveCamera, Quaternion, Vector3 } from 'three';
-
+import { PerspectiveCamera, Vector3 } from 'three';
+import { rotateLook } from '../input/FlightControls';
 import { CAMERA_MODES } from './CameraModes';
 import type { CameraMode } from './CameraModes';
+
+const topOffset = new Vector3(0.52, 5.2, 1.78);
+const topYaw = Math.atan2(topOffset.x, topOffset.z);
+const topPitch = -Math.atan2(topOffset.y, Math.hypot(topOffset.x, topOffset.z));
 
 export class CameraRig {
   readonly camera = new PerspectiveCamera(55, 1, 0.035, 60);
   mode: CameraMode = 'THIRD_PERSON';
   private initialized = false;
+  yaw = 0;
+  private pitch = -0.2;
   private readonly eye = new Vector3();
-  private readonly aim = new Vector3();
-  private readonly up = new Vector3(0, 1, 0);
-  private readonly rotation = new Quaternion();
-  private readonly view = new Matrix4();
+
+  constructor() {
+    this.camera.rotation.order = 'YXZ';
+  }
 
   cycle(): CameraMode {
     this.mode = CAMERA_MODES[(CAMERA_MODES.indexOf(this.mode) + 1) % CAMERA_MODES.length];
     return this.mode;
   }
 
-  reset(): void {
+  reset(yaw: number): void {
+    this.yaw = yaw;
+    this.pitch = -0.2;
     this.initialized = false;
+  }
+
+  look(dx: number, dy: number): void {
+    const next = rotateLook(this.yaw, this.pitch, dx, dy);
+    this.yaw = next.yaw;
+    this.pitch = next.pitch;
+  }
+
+  movementYaw(): number {
+    return this.mode === 'CLOSE_TOP_DOWN' ? topYaw : this.yaw;
   }
 
   resize(aspect: number): void {
@@ -27,32 +45,37 @@ export class CameraRig {
     this.camera.updateProjectionMatrix();
   }
 
-  update(position: Vector3, heading: number, seconds: number, flyover?: Vector3): void {
-    const x = Math.sin(heading);
-    const z = Math.cos(heading);
-    let fov: number;
+  update(position: Vector3, seconds: number, flyover?: Vector3): void {
+    let yaw = this.yaw;
+    let pitch = this.pitch;
+    let fov = 68;
+    const attached = !flyover && this.mode === 'FIRST_PERSON';
     if (flyover) {
-      this.aim.set(flyover.x, 1.65, flyover.z);
-      this.eye.copy(this.aim).add(new Vector3(2.8, 7.2, 6.2));
+      this.eye.set(flyover.x + 2.8, 8.85, flyover.z + 6.2);
+      yaw = Math.atan2(2.8, 6.2);
+      pitch = -Math.atan2(7.2, Math.hypot(2.8, 6.2));
       fov = 49;
-    } else if (this.mode === 'FIRST_PERSON') {
+    } else if (attached) {
       this.eye.copy(position);
-      this.aim.set(position.x + x * 3, position.y - 0.66, position.z + z * 3);
-      fov = 68;
     } else if (this.mode === 'THIRD_PERSON') {
-      this.eye.set(position.x - x * 5.5, position.y + 1.47, position.z - z * 5.5);
-      this.aim.set(position.x + x * 0.9, 0.27, position.z + z * 0.9);
+      const distance = 5.5;
+      const horizontal = distance * Math.cos(pitch);
+      this.eye.set(
+        position.x + Math.sin(yaw) * horizontal,
+        Math.max(0.14, position.y - Math.sin(pitch) * distance + 0.24),
+        position.z + Math.cos(yaw) * horizontal,
+      );
       fov = 46;
     } else {
-      this.aim.set(position.x * 0.85, 0.05, position.z * 0.85);
-      this.eye.copy(this.aim).add(new Vector3(0.52, 5.2, 1.78));
+      this.eye.set(position.x * 0.85, position.y * 0.4, position.z * 0.85).add(topOffset);
+      yaw = topYaw;
+      pitch = topPitch;
       fov = 42;
     }
 
     const follow = this.initialized ? 1 - Math.exp(-8 * Math.max(0, seconds)) : 1;
-    this.camera.position.lerp(this.eye, follow);
-    this.rotation.setFromRotationMatrix(this.view.lookAt(this.eye, this.aim, this.up));
-    this.camera.quaternion.slerp(this.rotation, follow);
+    this.camera.position.lerp(this.eye, attached ? 1 : follow);
+    this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
     this.camera.fov += (fov - this.camera.fov) * follow;
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();

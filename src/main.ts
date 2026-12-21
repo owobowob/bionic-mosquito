@@ -1,7 +1,8 @@
-import { getLevel, HEARING, ROOM, WORLD } from './config/constants';
+import { getLevel, HEARING, INITIAL_MOSQUITO_Z, ROOM, WORLD } from './config/constants';
 import { SoundEngine } from './audio/SoundEngine';
 import { createGameWorld, stepGameWorld } from './core/GameWorld';
-import type { GameWorldInput } from './core/GameWorld';
+import { FLIGHT_KEYS, FlightKeyboard } from './input/FlightKeyboard';
+import { PointerLook } from './input/PointerLook';
 import { readScoreRecords, recordVictory } from './ScoreRecords';
 import type { ScoreRecords } from './ScoreRecords';
 import { CAMERA_LABELS } from './render/CameraModes';
@@ -34,6 +35,7 @@ const combatHud = element('combat-hud');
 const combatScore = element('combat-score');
 const cameraButton = element<HTMLButtonElement>('camera-mode');
 const cameraLabel = element('camera-label');
+const crosshair = element('crosshair');
 let renderer: ThreeRenderer | undefined;
 let starting = false;
 const sound = new SoundEngine();
@@ -42,18 +44,18 @@ const records = new Map<number, ScoreRecords>();
 let settings = readSettings(storage);
 sound.setMasterVolume(settings.masterVolume);
 
-const keys = new Set<string>();
-const tappedKeys = new Set<string>();
-const controls = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
-  'Space', 'KeyR', 'KeyE', 'KeyV',
-]);
-const spawn = { x: ROOM.width / 2, y: ROOM.height / 2 - HEARING.maxDistance - 22 };
+const keyboard = new FlightKeyboard();
+const spawn = { x: ROOM.width / 2, y: ROOM.height / 2 - HEARING.maxDistance - 22, z: INITIAL_MOSQUITO_Z };
 let world = createGameWorld({ mosquitoPosition: spawn });
 let screen: Screen = 'LOBBY';
 let carry = 0;
 let lastFrame: number | undefined;
 let time = 0;
+const pointer = new PointerLook(canvas, element('pointer-hint'), {
+  active: () => screen === 'PLAYING' && world.status === 'PLAYING' && !!renderer && renderer.cameraMode !== 'CLOSE_TOP_DOWN',
+  move: (dx, dy) => renderer?.moveLook(dx, dy),
+  pause: () => navigate('PAUSE'),
+});
 
 const menu = new MenuOverlay(element('overlay'), {
   navigate,
@@ -77,11 +79,6 @@ function unlockAudio(): void {
   });
 }
 
-function clearInput(): void {
-  keys.clear();
-  tappedKeys.clear();
-}
-
 function renderScreen(): void {
   const playing = screen === 'PLAYING';
   battle.hidden = !playing;
@@ -89,6 +86,8 @@ function renderScreen(): void {
   pauseButton.hidden = !playing;
   levelLabel.textContent = 'Level ' + world.level + ' · ' + getLevel(world.level).name;
   menu.show(screen, world);
+  pointer.refresh();
+  updateCrosshair();
   if (playing) canvas.focus({ preventScroll: true });
 }
 
@@ -96,9 +95,12 @@ function navigate(event: ScreenEvent): void {
   const next = nextScreen(screen, event);
   if (next === screen) return;
   screen = next;
-  clearInput();
+  keyboard.clear();
   carry = 0;
-  if (screen !== 'PLAYING') sound.update(0, time, 0);
+  if (screen !== 'PLAYING') {
+    pointer.release();
+    sound.update(0, time, 0);
+  }
   renderScreen();
 }
 
@@ -124,16 +126,24 @@ async function start(level: number): Promise<void> {
   }
   world = createGameWorld({ level, mosquitoPosition: spawn, randomSeed: Math.random() * 2 ** 32 });
   renderer.reset(world);
-  clearInput();
+  keyboard.clear();
   carry = 0;
   time = 0;
   if (restart) renderScreen();
   else navigate('START');
 }
 
+function updateCrosshair(): void {
+  crosshair.hidden = screen !== 'PLAYING' || world.status !== 'PLAYING' || renderer?.cameraMode !== 'FIRST_PERSON';
+}
+
 function cycleCamera(): void {
   if (!renderer || screen !== 'PLAYING') return;
-  const label = CAMERA_LABELS[renderer.cycleCamera()];
+  const mode = renderer.cycleCamera();
+  if (mode === 'CLOSE_TOP_DOWN') pointer.release();
+  else pointer.refresh();
+  updateCrosshair();
+  const label = CAMERA_LABELS[mode];
   cameraLabel.textContent = label;
   cameraButton.setAttribute('aria-label', '切換視角，目前為' + label);
   canvas.focus({ preventScroll: true });
@@ -149,7 +159,7 @@ window.addEventListener('keydown', (event) => {
     else if (screen === 'PAUSED') navigate('RESUME');
     return;
   }
-  if (screen !== 'PLAYING' || !controls.has(event.code)) return;
+  if (screen !== 'PLAYING' || !FLIGHT_KEYS.has(event.code)) return;
   if (event.code === 'Space' && event.target instanceof HTMLButtonElement) return;
   event.preventDefault();
   if (event.repeat) return;
@@ -163,37 +173,26 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (world.status !== 'PLAYING') return;
-  keys.add(event.code);
-  tappedKeys.add(event.code);
+  keyboard.press(event.code);
 });
-window.addEventListener('keyup', (event) => keys.delete(event.code));
-window.addEventListener('blur', clearInput);
+window.addEventListener('keyup', (event) => keyboard.release(event.code));
+window.addEventListener('blur', () => keyboard.clear());
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    clearInput();
+    keyboard.clear();
     sound.update(0, time, 0);
   }
   lastFrame = undefined;
   carry = 0;
 });
 
-function pressed(primary: string, alternate: string): number {
-  return Number(keys.has(primary) || keys.has(alternate) || tappedKeys.has(primary) || tappedKeys.has(alternate));
-}
-
 function update(): void {
-  const input: GameWorldInput = {
-    moveDirection: {
-      x: pressed('KeyD', 'ArrowRight') - pressed('KeyA', 'ArrowLeft'),
-      y: pressed('KeyS', 'ArrowDown') - pressed('KeyW', 'ArrowUp'),
-    },
-    dashPressed: keys.has('Space') || tappedKeys.has('Space'),
-    bitePressed: tappedKeys.has('KeyE'),
-  };
-  tappedKeys.clear();
+  const input = keyboard.consume(renderer?.movementYaw() ?? 0);
   const previousScore = world.score;
   world = stepGameWorld(world, input, WORLD.maxStepSeconds);
   if (previousScore === null && world.score !== null) {
+    pointer.release();
+    updateCrosshair();
     records.set(world.level, recordVictory(world.level, recordsFor(world.level), {
       elapsedTime: world.elapsedTime, score: world.score, successfulBites: world.successfulBites,
     }, storage));

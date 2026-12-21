@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { HUMAN, ROOM, WORLD } from '../src/config/constants';
+import { HUMAN, HUMAN_CHEST_OFFSET_Y, HUMAN_LYING_CHEST_Z, ROOM, WORLD } from '../src/config/constants';
 import { createGameWorld, stepGameWorld } from '../src/core/GameWorld';
 import { readScoreRecords, recordVictory } from '../src/ScoreRecords';
 
-const idle = { moveDirection: { x: 0, y: 0 }, dashPressed: false };
-const bed = { x: ROOM.width / 2, y: ROOM.height / 2 };
+const idle = { moveDirection: { x: 0, y: 0, z: 0 }, dashPressed: false };
+const bed = { x: ROOM.width / 2, y: ROOM.height / 2, z: 0 };
 
 describe('five-level campaign', () => {
   it('configures the requested number of distinct targets in each room', () => {
@@ -17,11 +17,11 @@ describe('five-level campaign', () => {
   });
 
   it('applies faster wind-up and rage decay only on the alert difficulty', () => {
-    const options = { humanPositions: [bed], mosquitoPosition: { x: bed.x + 80, y: bed.y } };
+    const options = { humanPositions: [bed], mosquitoPosition: { x: bed.x + 80, y: bed.y + HUMAN_CHEST_OFFSET_Y, z: HUMAN_LYING_CHEST_Z } };
     const compare = (level: number) => stepGameWorld(createGameWorld({ ...options, level }), idle, 0.2);
     expect(compare(3).humans[0].windUp!.progress).toBeGreaterThan(compare(2).humans[0].windUp!.progress);
     const decayed = (level: number) => {
-      const world = createGameWorld({ level, humanPositions: [bed], mosquitoPosition: { x: 0, y: 0 } });
+      const world = createGameWorld({ level, humanPositions: [bed], mosquitoPosition: { x: 0, y: 0, z: 0 } });
       return stepGameWorld({ ...world, humans: [{ ...world.humans[0], rage: 40 }] }, idle, 1).humans[0].rage;
     };
     expect(decayed(3)).toBeLessThan(decayed(2));
@@ -29,7 +29,7 @@ describe('five-level campaign', () => {
 
   it('accelerates chasing, threat learning and slap recovery in Level 5', () => {
     const sample = (level: number) => {
-      const world = createGameWorld({ level, humanPositions: [bed], mosquitoPosition: { x: bed.x + 95, y: bed.y } });
+      const world = createGameWorld({ level, humanPositions: [bed], mosquitoPosition: { x: bed.x + 95, y: bed.y + HUMAN_CHEST_OFFSET_Y, z: HUMAN_LYING_CHEST_Z } });
       return stepGameWorld({
         ...world, humans: [{ ...world.humans[0], rage: HUMAN.chaseThreshold + 5, slapCooldown: 1 }],
       }, idle, WORLD.maxStepSeconds).humans[0];

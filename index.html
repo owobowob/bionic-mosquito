@@ -17,10 +17,14 @@
         <div class="stage">
           <canvas id="room" tabindex="0" aria-label="3D 臥室模擬遊戲"></canvas>
           <div id="combat-hud" class="combat-hud"></div>
+          <span id="crosshair" class="crosshair" aria-hidden="true" hidden></span>
+          <p id="pointer-hint" class="pointer-hint" hidden></p>
         </div>
         <footer class="controls" aria-label="操作方式">
           <span><kbd>WASD</kbd> <kbd>↑ ↓ ← →</kbd> 移動</span>
-          <span><kbd>Space</kbd> 衝刺</span>
+          <span><kbd>Space</kbd> 上升</span>
+          <span><kbd>Shift</kbd> 下降</span>
+          <span><kbd>Q</kbd> 衝刺</span>
           <span><kbd>E</kbd> 近身叮咬</span>
           <span><kbd>R</kbd> 重來</span>
           <button type="button" id="camera-mode" class="secondary camera-mode" aria-label="切換視角，目前為第三人稱平視"><kbd>V</kbd> 切換視角 · <span id="camera-label">第三人稱平視</span></button>
