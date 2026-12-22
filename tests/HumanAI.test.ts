@@ -127,13 +127,13 @@ describe('human AI', () => {
     expect(addRage(rest, 30).phase).toBe('WAKING_UP');
   });
 
-  it('pursues from the floor and pursues at 85% flight speed within the room', () => {
+  it('pursues from the floor at 60% flight speed within the room', () => {
     const far = { x: ROOM.width + 100, y: center.y, z: center.z };
     const waiting = stepHuman({ ...sleeper(), rage: 75 }, far, 0.1).human;
     expect(waiting.position).toEqual(center);
     const pursuit = stepHuman({ ...waiting, phase: 'CHASING', rage: 90 }, far, 0.1).human;
     expect(pursuit.phase).toBe('CHASING');
-    expect(pursuit.position.x).toBeCloseTo(center.x + FLIGHT.maxSpeed * 0.85 * 0.1);
+    expect(pursuit.position.x).toBeCloseTo(center.x + FLIGHT.maxSpeed * 0.6 * 0.1);
     expect(pursuit.bedPosition).toEqual(bed);
     const nearWall = { ...pursuit, position: { ...pursuit.position, x: ROOM.width - 5 } };
     expect(stepHuman(nearWall, far, 0.1).human.position.x).toBe(ROOM.width);

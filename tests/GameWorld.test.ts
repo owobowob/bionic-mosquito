@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HEARING, HUMAN, HUMAN_CHEST_OFFSET_Y, HUMAN_LYING_CHEST_Z, HUMAN_STANDING_CHEST_Z, INITIAL_MOSQUITO_Z, SCORE, WORLD } from '../src/config/constants';
+import { HEARING, HUMAN, HUMAN_CHEST_OFFSET_Y, HUMAN_LYING_CHEST_Z, HUMAN_STANDING_CHEST_Z, PROBOSCIS_OFFSET, INITIAL_MOSQUITO_Z, SCORE, WORLD } from '../src/config/constants';
 import { calculateCurrentScore, createGameWorld, stepGameWorld } from '../src/core/GameWorld';
 import { BITE_PARTS, getBitePosition } from '../src/core/HumanBites';
 import { getSlapCenter, getThreatProbabilities } from '../src/core/HumanAI';
@@ -8,6 +8,7 @@ const idle = { moveDirection: { x: 0, y: 0, z: 0 }, dashPressed: false };
 const bed = { x: 400, y: 300, z: 0 };
 const center = { ...bed, y: bed.y + HUMAN_CHEST_OFFSET_Y, z: HUMAN_LYING_CHEST_Z };
 const far = { x: 0, y: 0, z: 0 };
+const behindTip = (point: typeof center) => ({ ...point, y: point.y + PROBOSCIS_OFFSET });
 const closeWorld = () => createGameWorld({ mosquitoPosition: center, humanPositions: [bed] });
 
 describe('game world', () => {
@@ -58,7 +59,7 @@ describe('game world', () => {
 
   it('heals 50 HP on a successful bite and caps recovery at 100', () => {
     const initial = closeWorld();
-    const world = { ...initial, mosquito: { ...initial.mosquito, position: getBitePosition(initial.humans[0], 'HEAD') } };
+    const world = { ...initial, mosquito: { ...initial.mosquito, position: behindTip(getBitePosition(initial.humans[0], 'HEAD')) } };
     const bite = { ...idle, bitePressed: true };
     const healed = stepGameWorld({ ...world, hp: 30 }, bite, 0.01);
     expect(healed.hp).toBe(80);
@@ -72,7 +73,7 @@ describe('game world', () => {
     const world = closeWorld();
     const human = world.humans[0];
     const tryBite = (position: typeof center, phase = human.phase) => stepGameWorld({
-      ...world, hp: 50, humans: [{ ...human, phase }], mosquito: { ...world.mosquito, position },
+      ...world, hp: 50, humans: [{ ...human, phase }], mosquito: { ...world.mosquito, position: behindTip(position) },
     }, { ...idle, bitePressed: true }, 0.01);
     for (const part of BITE_PARTS) {
       const point = getBitePosition(human, part);
@@ -89,7 +90,7 @@ describe('game world', () => {
     expect(createGameWorld({ level: 1 }).humans).toHaveLength(1);
     expect(createGameWorld({ level: 2 }).humans).toHaveLength(2);
     const world = createGameWorld({
-      mosquitoPosition: { x: center.x - 2, y: center.y - 42.7, z: center.z + 8.4 }, humanPositions: [bed, far],
+      mosquitoPosition: behindTip({ x: center.x - 2, y: center.y - 42.7, z: center.z + 8.4 }), humanPositions: [bed, far],
     });
     const bite = { ...idle, bitePressed: true };
     const result = stepGameWorld(world, bite, 0.1);
@@ -103,7 +104,7 @@ describe('game world', () => {
     expect(getThreatProbabilities(result.humans[1]).TOP_LEFT).toBe(0.25);
     expect(stepGameWorld(result, bite, 0.1).successfulBites).toBe(1);
     const outOfRange = createGameWorld({
-      mosquitoPosition: { x: center.x + HUMAN.biteRadius + 1, y: center.y, z: center.z }, humanPositions: [bed],
+      mosquitoPosition: { x: center.x + 100, y: center.y, z: center.z }, humanPositions: [bed],
     });
     expect(stepGameWorld(outOfRange, bite, 0.1).successfulBites).toBe(0);
   });
@@ -189,7 +190,7 @@ describe('game world', () => {
     const windUp = { offsetX: 0, offsetY: 0, offsetZ: 0, radius: HUMAN.slapRadius, quadrant: 'BOTTOM_RIGHT' as const, progress: 0.999 };
     const hit = stepGameWorld({ ...waiting, humans: [{ ...waiting.humans[0], windUp }] }, idle, 0.01);
     expect(hit.currentScore).toBe(calculateCurrentScore(hit.elapsedTime, 0, 50));
-    const position = getBitePosition(waiting.humans[0], 'HEAD');
+    const position = behindTip(getBitePosition(waiting.humans[0], 'HEAD'));
     const bite = stepGameWorld({ ...waiting, mosquito: { ...waiting.mosquito, position } }, { ...idle, bitePressed: true }, 0.01);
     expect(bite.currentScore).toBe(calculateCurrentScore(bite.elapsedTime, 1, 0));
   });

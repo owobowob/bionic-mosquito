@@ -5,7 +5,6 @@ export const CAMERA_ZOOM = {
   wheelSensitivity: 0.0015,
   FIRST_PERSON: { initial: 68, min: 40, max: 85 },
   THIRD_PERSON: { initial: 5.5, min: 2.6, max: 6.8 },
-  CLOSE_TOP_DOWN: { initial: 1, min: 0.65, max: 1.75 },
 } as const;
 
 export const ROOM = { width: 800, height: 600 } as const;
@@ -24,6 +23,13 @@ export const RAGE_DECAY_PER_SECOND = 4.2;
 
 const slapReachRadius = 110 * 0.8;
 export const HEARING = { minDistance: 22, maxDistance: slapReachRadius } as const;
+
+export const PROBOSCIS_OFFSET = 40.5;
+export const MOSQUITO_NECK_OFFSET = 10;
+export const FIRST_PERSON_SCORE_MULTIPLIER = 1.5;
+export const CHASE_SPEED_RATIO = 0.6;
+export const BITE_MARGIN = 5;
+export const BITE_RADII = { head: 25, arm: 10, leg: 12 } as const;
 
 export const HUMAN_BODY_SCALE = 1.4;
 export const HUMAN_CHEST_OFFSET_Y = 10;
@@ -47,7 +53,7 @@ export const HUMAN = {
   restlessThreshold: 30,
   slappingThreshold: 60,
   chaseThreshold: 75,
-  chaseSpeed: FLIGHT.maxSpeed * 0.85,
+  chaseSpeed: FLIGHT.maxSpeed * CHASE_SPEED_RATIO,
   hearingRagePerSecond: 10.5,
   biteRage: 21,
   landedSlapRage: 8,
@@ -60,13 +66,19 @@ export const HUMAN = {
   slapAimSpread: 24,
   windUpSeconds: { calm: 0.95, furious: 0.33 },
   slapCooldown: { calm: 1.35, furious: 0.42 },
-  biteRadius: 15,
   slapRetractSeconds: 0.26,
   bedsideOffset: 80,
   biteCooldown: 0.75,
 } as const;
 
-const standardDifficulty = { windUp: 1, rageDecay: 1, chaseSpeed: 1, slapCooldown: 1, learning: 1 };
+export const HUMAN_LIMB_JOINTS = {
+  LEFT_HAND: { ...HUMAN_BITE_PARTS.LEFT_HAND, y: 0.73 },
+  RIGHT_HAND: { ...HUMAN_BITE_PARTS.RIGHT_HAND, y: 0.73 },
+  LEFT_FOOT: { x: HUMAN_BITE_PARTS.LEFT_FOOT.x, y: 0.46, z: 0 },
+  RIGHT_FOOT: { x: HUMAN_BITE_PARTS.RIGHT_FOOT.x, y: 0.46, z: 0 },
+} as const;
+
+const standardDifficulty = { windUp: 1, rageDecay: 1, slapCooldown: 1, learning: 1 };
 
 export const LEVELS = [
   { name: '入門臥室', humans: 1, label: '入門', difficulty: standardDifficulty },
@@ -78,7 +90,7 @@ export const LEVELS = [
   { name: '三人套房', humans: 3, label: '困難', difficulty: standardDifficulty },
   {
     name: '終極大寢室', humans: 4, label: '極限',
-    difficulty: { ...standardDifficulty, chaseSpeed: 1.18, slapCooldown: 0.65, learning: 1.5 },
+    difficulty: { ...standardDifficulty, slapCooldown: 0.65, learning: 1.5 },
   },
 ] as const;
 

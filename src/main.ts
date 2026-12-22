@@ -54,8 +54,6 @@ let time = 0;
 const pointer = new PointerLook(canvas, element('pointer-hint'), {
   active: () => screen === 'PLAYING' && world.status === 'PLAYING' && !!renderer,
   move: (dx, dy) => renderer?.moveLook(dx, dy),
-  point: (x, y) => { if (renderer?.cameraMode === 'CLOSE_TOP_DOWN') renderer.pointAt(x, y); },
-  clearAim: () => renderer?.clearAim(),
   zoom: (pixels) => renderer?.zoomBy(pixels),
   pause: () => navigate('PAUSE'),
 });
@@ -189,7 +187,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function update(): void {
-  const input = keyboard.consume(renderer?.movementYaw() ?? 0);
+  const input = { ...keyboard.consume(renderer?.movementYaw() ?? 0), aim: renderer?.biteAim(),
+    firstPerson: renderer?.cameraMode === 'FIRST_PERSON' };
   const previousScore = world.score;
   world = stepGameWorld(world, input, WORLD.maxStepSeconds);
   if (previousScore === null && world.score !== null) {

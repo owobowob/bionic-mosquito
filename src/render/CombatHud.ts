@@ -1,8 +1,10 @@
 import * as T from 'three';
-import { DASH, HUMAN, WORLD } from '../config/constants';
+import { DASH, FIRST_PERSON_SCORE_MULTIPLIER, HUMAN, WORLD } from '../config/constants';
 import type { GameWorldState } from '../core/GameWorld';
 import { getThreatProbabilities, QUADRANTS } from '../core/HumanAI';
 import type { HumanState } from '../core/HumanAI';
+
+const biteLabels = { HEAD: '頭部', LEFT_HAND: '左臂', RIGHT_HAND: '右臂', LEFT_FOOT: '左腿', RIGHT_FOOT: '右腿' };
 
 const phases = {
   SLEEPING: '熟睡', RESTLESS: '煩躁', SLAPPING: '揮掌', WAKING_UP: '起床中', CHASING: '狂暴追擊', RAGE_QUIT: '逃離',
@@ -36,14 +38,16 @@ export class CombatHud {
     this.markers.clear();
   }
 
-  draw(world: GameWorldState, probabilities: boolean, biteReady: boolean): void {
+  draw(world: GameWorldState, probabilities: boolean): void {
     this.score.textContent = '分數 ' + world.currentScore.toLocaleString('en-US') + '　·　'
-      + world.elapsedTime.toFixed(1) + ' 秒　·　叮咬 ' + world.successfulBites;
+      + world.elapsedTime.toFixed(1) + ' 秒　·　叮咬 ' + world.successfulBites
+      + (world.firstPerson ? '　·　第一人稱 ×' + FIRST_PERSON_SCORE_MULTIPLIER : '');
     const dash = world.mosquito.dashRemaining > 0 ? 0 : 1 - world.mosquito.dashCooldownRemaining / DASH.cooldown;
     this.health.textContent = 'HP ' + world.hp + ' / ' + WORLD.maxHp + '　·　衝刺 ' + Math.round(dash * 100) + '%';
     this.health.style.setProperty('--hp', world.hp / WORLD.maxHp * 100 + '%');
-    this.hints.hidden = !biteReady;
-    this.hints.textContent = 'E　近身叮咬';
+    const part = world.canBiteTarget?.part;
+    this.hints.hidden = !part;
+    if (part) this.hints.textContent = '[E] 可叮咬 · ' + biteLabels[part];
     this.odds.hidden = !probabilities;
     if (probabilities) {
       this.odds.textContent = '揮掌機率　左上／右上／左下／右下\n' + world.humans.map((human, index) => {

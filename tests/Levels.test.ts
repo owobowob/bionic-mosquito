@@ -27,7 +27,7 @@ describe('five-level campaign', () => {
     expect(decayed(3)).toBeLessThan(decayed(2));
   });
 
-  it('accelerates chasing, threat learning and slap recovery in Level 5', () => {
+  it('accelerates threat learning and slap recovery in Level 5 while retaining chase speed', () => {
     const sample = (level: number) => {
       const world = createGameWorld({ level, humanPositions: [bed], mosquitoPosition: { x: bed.x + 65, y: bed.y + HUMAN_CHEST_OFFSET_Y, z: HUMAN_STANDING_CHEST_Z } });
       return stepGameWorld({
@@ -37,7 +37,7 @@ describe('five-level campaign', () => {
     };
     const normal = sample(4);
     const ultimate = sample(5);
-    expect(ultimate.position.x).toBeGreaterThan(normal.position.x);
+    expect(ultimate.position.x).toBe(normal.position.x);
     expect(ultimate.threatWeights.BOTTOM_RIGHT).toBeGreaterThan(normal.threatWeights.BOTTOM_RIGHT);
     expect(ultimate.slapCooldown).toBeLessThan(normal.slapCooldown);
   });

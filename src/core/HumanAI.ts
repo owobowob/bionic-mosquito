@@ -149,7 +149,7 @@ export function stepHuman(
     const dx = mosquito.x - human.position.x;
     const dy = mosquito.y - human.position.y;
     const facing = dx || dy ? Math.atan2(dx, dy) : human.facing;
-    human = { ...human, facing, position: chase(human.position, mosquito, deltaSeconds, HUMAN.chaseSpeed * difficulty.chaseSpeed) };
+    human = { ...human, facing, position: chase(human.position, mosquito, deltaSeconds, HUMAN.chaseSpeed) };
   }
   const rageRatio = human.rage / HUMAN.maxRage;
   if (human.phase === 'RESTLESS') {

@@ -1,8 +1,6 @@
 interface PointerLookOptions {
   active(): boolean;
   move(dx: number, dy: number): void;
-  point(x: number, y: number): void;
-  clearAim(): void;
   zoom(pixels: number): void;
   pause(): void;
 }
@@ -20,14 +18,6 @@ export class PointerLook {
         this.failed();
       }
     });
-    canvas.addEventListener('pointermove', (event) => {
-      if (this.locked || !options.active()) return;
-      const { left, top, width, height } = canvas.getBoundingClientRect();
-      if (width > 0 && height > 0) {
-        options.point(2 * (event.clientX - left) / width - 1, 1 - 2 * (event.clientY - top) / height);
-      }
-    });
-    canvas.addEventListener('pointerleave', () => options.clearAim());
     canvas.addEventListener('wheel', (event) => {
       if (!options.active()) return;
       event.preventDefault();
@@ -38,7 +28,6 @@ export class PointerLook {
     document.addEventListener('pointerlockchange', () => {
       const wasLocked = this.locked;
       this.locked = document.pointerLockElement === canvas;
-      options.clearAim();
       if (this.locked && !options.active()) this.release();
       else if (wasLocked && !this.locked && options.active()) options.pause();
       this.refresh();
@@ -59,7 +48,6 @@ export class PointerLook {
 
   release(): void {
     this.locked = false;
-    this.options.clearAim();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.refresh();
   }

@@ -1,6 +1,6 @@
 import { Box3, Group, Object3D, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { getBitePosition } from '../src/core/HumanBites';
+import { biteRegion, getBitePosition } from '../src/core/HumanBites';
 import { poseHuman } from '../src/render/HumanAnimation';
 import { createHuman } from '../src/core/HumanAI';
 import { buildBed, buildHuman, place, poseLeg } from '../src/render/ThreeModels';
@@ -39,9 +39,22 @@ describe('human model alignment', () => {
         const expected = new Object3D();
         place(expected, getBitePosition(active, 'LEFT_HAND'));
         expect(model.arms[0].localToWorld(new Vector3(0, -0.3, 0)).distanceTo(expected.position)).toBeLessThan(1e-6);
-        expect(model.glows.LEFT_HAND.position.distanceTo(expected.position)).toBeLessThan(1e-6);
+        expect(model.glows.LEFT_HAND.group.position.distanceTo(expected.position)).toBeLessThan(1e-6);
       }
     }
+  });
+
+  it('keeps capsule endpoints aligned during the wake animation', () => {
+    const waking = { ...human, phase: 'WAKING_UP' as const, wakeUpProgress: 0.7 };
+    const model = buildHuman();
+    poseHuman(model, waking, new Group(), 0);
+    const expected = new Object3D();
+    const { start, end } = biteRegion(waking, 'LEFT_HAND');
+    place(expected, start);
+    expect(model.arms[0].getWorldPosition(new Vector3()).distanceTo(expected.position)).toBeLessThan(1e-6);
+    place(expected, end);
+    expect(model.glows.LEFT_HAND.group.position.distanceTo(expected.position)).toBeLessThan(1e-6);
+    expect(model.glows.LEFT_HAND.group.visible).toBe(false);
   });
 
   it('keeps the standing sole on the floor and clears the floor during strides', () => {

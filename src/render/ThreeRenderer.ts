@@ -4,10 +4,8 @@ import type { GameWorldState, WorldAction } from '../core/GameWorld';
 import { getSlapCenter } from '../core/HumanAI';
 import type { HumanState } from '../core/HumanAI';
 import { distance } from '../core/MosquitoPhysics';
-import { findBiteTarget } from '../core/HumanBites';
 import { poseHuman } from './HumanAnimation';
 import { CameraRig } from './CameraRig';
-import { CursorAim } from './CursorAim';
 import { CombatHud } from './CombatHud';
 import { buildBed, buildHelicopter, buildHuman, buildMosquito, floorDisc, FLOOR_MARK, place, SCALE, sphereEffect } from './ThreeModels';
 import { buildRoom } from './ThreeSceneSetup';
@@ -28,7 +26,7 @@ function createResident(root: T.Group, human: HumanState) {
   alert.renderOrder = 1;
   fill.renderOrder = 2;
   outline.renderOrder = 3;
-  root.add(bed, actor.body, alert, outline, fill, ...Object.values(actor.glows));
+  root.add(bed, actor.body, alert, outline, fill, ...Object.values(actor.glows).map(({ group }) => group));
   return { ...actor, blanket, alert, outline, fill };
 }
 
@@ -37,7 +35,6 @@ export class ThreeRenderer {
   private readonly scene = new T.Scene();
   private readonly walls = buildRoom(this.scene);
   private readonly rig = new CameraRig();
-  private readonly cursorAim = new CursorAim();
   private lastCameraTime = 0;
   private readonly actors = new T.Group();
   private readonly mosquito = buildMosquito();
@@ -59,27 +56,24 @@ export class ThreeRenderer {
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.11;
     this.hud = new CombatHud(hud, score);
-    this.scene.add(this.actors, this.mosquito.body, this.mosquitoShadow, this.mosquitoMarker, this.helicopter.body);
+    this.scene.add(this.actors, this.mosquito.bodyGroup, this.mosquitoShadow, this.mosquitoMarker, this.helicopter.body);
     this.mosquitoMarker.renderOrder = 4;
 
   }
 
   cycleCamera() {
-    this.cursorAim.clear();
     return this.rig.cycle();
   }
 
   get cameraMode() { return this.rig.mode; }
 
   moveLook(dx: number, dy: number): void {
-    this.cursorAim.clear();
     this.rig.look(dx, dy);
   }
 
-  pointAt(x: number, y: number): void { this.cursorAim.point(x, y); }
-  clearAim(): void { this.cursorAim.clear(); }
   zoomBy(pixels: number): void { this.rig.scroll(pixels); }
   movementYaw(): number { return this.rig.movementYaw(); }
+  biteAim() { return this.rig.biteAim(); }
 
   reset(world: GameWorldState): void {
     this.lastCameraTime = 0;
@@ -87,7 +81,6 @@ export class ThreeRenderer {
     const nearest = world.humans.reduce((best, human) =>
       distance(spawn, human.position) < distance(spawn, best.position) ? human : best);
     this.rig.reset(Math.atan2(spawn.x - nearest.position.x, spawn.y - nearest.position.y));
-    this.cursorAim.clear();
     this.actors.traverse((object) => {
       if (object instanceof T.Mesh) {
         object.geometry.dispose();
@@ -98,7 +91,7 @@ export class ThreeRenderer {
     this.impacts.length = 0;
     this.hud.reset();
     this.residents = world.humans.map((human) => createResident(this.actors, human));
-    this.mosquito.body.rotation.set(0, 0, 0);
+    this.mosquito.bodyGroup.rotation.set(0, 0, 0);
   }
 
   effect(action: WorldAction, time: number): void {
@@ -145,21 +138,15 @@ export class ThreeRenderer {
     this.resize();
     const { board, helicopter } = this.cinematic(world, time);
     const mosquito = world.mosquito.position;
-    const { body: mosquitoBody, wings } = this.mosquito;
-    const { velocity } = world.mosquito;
-    const speed = Math.hypot(velocity.x, velocity.y);
+    const { bodyGroup: mosquitoBody, headGroup, wings } = this.mosquito;
     place(mosquitoBody, mosquito);
     const delta = Math.min(0.1, time - this.lastCameraTime);
     this.lastCameraTime = time;
     this.rig.update(mosquitoBody.position, delta, helicopter.visible ? helicopter.position : undefined);
     const camera = this.rig.camera;
-    if (this.rig.mode === 'CLOSE_TOP_DOWN' && world.status === 'PLAYING') {
-      const heading = this.cursorAim.heading(camera, mosquitoBody.position);
-      if (heading !== undefined) this.rig.aimToward(heading, delta);
-    }
     this.walls.northWall.visible = camera.position.z >= -3.01;
     this.walls.westWall.visible = camera.position.x >= -4.01;
-    const insideView = this.rig.mode !== 'CLOSE_TOP_DOWN' && !helicopter.visible;
+    const insideView = !helicopter.visible;
     this.walls.southWall.visible = insideView && camera.position.z <= 3.01;
     this.walls.eastWall.visible = insideView && camera.position.x <= 4.01;
     world.humans.forEach((human, index) => {
@@ -194,8 +181,8 @@ export class ThreeRenderer {
     const alive = world.status !== 'GAME_OVER';
     this.mosquitoShadow.visible = this.mosquitoMarker.visible = alive;
     mosquitoBody.visible = alive && (helicopter.visible || this.rig.mode !== 'FIRST_PERSON');
-    mosquitoBody.rotation.y = this.rig.yaw + Math.PI;
-    mosquitoBody.rotation.x = Math.min(speed / 850, 0.35);
+    mosquitoBody.rotation.set(0, world.aim.yaw + Math.PI, 0);
+    headGroup.rotation.x = -world.aim.pitch;
     place(this.mosquitoShadow, mosquito, FLOOR_MARK);
     place(this.mosquitoMarker, mosquito, FLOOR_MARK);
     wings.forEach((wing, i) => { wing.rotation.z = Math.sin(time * 119) * (i ? 0.84 : -0.84); });
@@ -210,8 +197,7 @@ export class ThreeRenderer {
       ring.material.dispose();
       this.impacts.splice(index, 1);
     }
-    const biteReady = !!findBiteTarget(world.humans, mosquito);
-    this.hud.draw(world, probabilities, biteReady && world.biteCooldownRemaining <= 0 && world.status === 'PLAYING');
+    this.hud.draw(world, probabilities);
     this.renderer.render(this.scene, camera);
   }
 }
