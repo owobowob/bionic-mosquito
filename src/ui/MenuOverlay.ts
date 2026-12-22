@@ -2,6 +2,7 @@ import { LEVELS } from '../config/constants';
 import type { GameWorldState } from '../core/GameWorld';
 import type { ScoreRecords } from '../ScoreRecords';
 import type { GameSettings } from './GameSettings';
+import { createHelpModal } from './HelpModal';
 import type { Screen, ScreenEvent } from './ScreenState';
 
 type SettingsPage = 'volume' | 'game';
@@ -16,6 +17,7 @@ interface MenuActions {
 
 export class MenuOverlay {
   private settingsPage?: SettingsPage;
+  private help?: HTMLDialogElement;
   private screen: Screen = 'LOBBY';
   private world?: GameWorldState;
   private error?: string;
@@ -29,6 +31,7 @@ export class MenuOverlay {
   }
 
   show(screen: Screen, world: GameWorldState): void {
+    this.help?.close();
     this.screen = screen;
     this.world = world;
     this.settingsPage = undefined;
@@ -181,6 +184,10 @@ export class MenuOverlay {
         this.heading('仿生蚊子模擬器 3D');
         this.copy('近身叮咬、閃過巴掌，直到房內所有人怒氣達到 100%。');
         this.button('開始遊戲', () => this.actions.navigate('SELECT'));
+        this.button('遊戲說明', () => {
+          this.help ??= createHelpModal();
+          this.help.showModal();
+        }, true).setAttribute('aria-haspopup', 'dialog');
         this.settingsButtons();
         break;
       case 'LEVEL_SELECT':

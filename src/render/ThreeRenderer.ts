@@ -7,7 +7,7 @@ import { distance } from '../core/MosquitoPhysics';
 import { poseHuman } from './HumanAnimation';
 import { CameraRig } from './CameraRig';
 import { CombatHud } from './CombatHud';
-import { buildBed, buildHelicopter, buildHuman, buildMosquito, floorDisc, FLOOR_MARK, place, SCALE, sphereEffect } from './ThreeModels';
+import { buildBed, buildHelicopter, buildHuman, buildMosquito, buildProboscis, floorDisc, FLOOR_MARK, place, SCALE, sphereEffect } from './ThreeModels';
 import { buildRoom } from './ThreeSceneSetup';
 
 function ease(value: number): number {
@@ -38,6 +38,9 @@ export class ThreeRenderer {
   private lastCameraTime = 0;
   private readonly actors = new T.Group();
   private readonly mosquito = buildMosquito();
+  private readonly viewProboscis = buildProboscis(1).group;
+  private readonly viewTip = new T.Vector3();
+  private readonly forward = new T.Vector3(0, 0, 1);
   private readonly mosquitoShadow = floorDisc(0.11, 0x0b1020, 0.84);
   private readonly mosquitoMarker = floorDisc(0.17, 0xa8ffd9, 0.77, true);
   private readonly helicopter = buildHelicopter();
@@ -57,6 +60,10 @@ export class ThreeRenderer {
     this.renderer.toneMappingExposure = 1.11;
     this.hud = new CombatHud(hud, score);
     this.scene.add(this.actors, this.mosquito.bodyGroup, this.mosquitoShadow, this.mosquitoMarker, this.helicopter.body);
+    this.rig.camera.add(this.viewProboscis);
+    this.scene.add(this.rig.camera);
+    this.viewProboscis.position.set(0, -0.145, -0.17);
+    this.viewProboscis.visible = false;
     this.mosquitoMarker.renderOrder = 4;
 
   }
@@ -180,9 +187,17 @@ export class ThreeRenderer {
 
     const alive = world.status !== 'GAME_OVER';
     this.mosquitoShadow.visible = this.mosquitoMarker.visible = alive;
-    mosquitoBody.visible = alive && (helicopter.visible || this.rig.mode !== 'FIRST_PERSON');
+    const firstPerson = this.rig.mode === 'FIRST_PERSON' && !helicopter.visible;
+    mosquitoBody.visible = alive && !firstPerson;
+    this.viewProboscis.visible = alive && firstPerson;
     mosquitoBody.rotation.set(0, world.aim.yaw + Math.PI, 0);
     headGroup.rotation.x = -world.aim.pitch;
+    if (this.viewProboscis.visible) {
+      this.mosquito.tip.getWorldPosition(this.viewTip);
+      camera.worldToLocal(this.viewTip).sub(this.viewProboscis.position);
+      this.viewProboscis.scale.z = this.viewTip.length();
+      this.viewProboscis.quaternion.setFromUnitVectors(this.forward, this.viewTip.normalize());
+    }
     place(this.mosquitoShadow, mosquito, FLOOR_MARK);
     place(this.mosquitoMarker, mosquito, FLOOR_MARK);
     wings.forEach((wing, i) => { wing.rotation.z = Math.sin(time * 119) * (i ? 0.84 : -0.84); });

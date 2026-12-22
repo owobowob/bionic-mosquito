@@ -97,6 +97,27 @@ export function buildHuman() {
   return { body, head, arms, legs, glows };
 }
 
+export function buildProboscis(length: number) {
+  const group = new T.Group();
+  const layer = (tipRadius: number, baseRadius: number, color: number, opacity: number) => {
+    const geometry = new T.CylinderGeometry(tipRadius, baseRadius, length, 12);
+    geometry.rotateX(Math.PI / 2);
+    geometry.translate(0, 0, length / 2);
+    const material = new T.MeshBasicMaterial({
+      color, opacity, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+    });
+    const mesh = new T.Mesh(geometry, material);
+    mesh.renderOrder = 999;
+    group.add(mesh);
+    return mesh;
+  };
+  const glow = layer(0.012, 0.027, 0xff3434, 0.22);
+  glow.name = 'proboscisGlow';
+  const proboscisMesh = layer(0.006, 0.017, 0xff2222, 1);
+  proboscisMesh.name = 'proboscisMesh';
+  return { group, proboscisMesh, glow };
+}
+
 export function buildMosquito() {
   const bodyGroup = new T.Group();
   const headGroup = new T.Group();
@@ -108,7 +129,9 @@ export function buildMosquito() {
   gem(bodyGroup, 0x53b29c, 0, 0, 0.06, 0.115, 0.092, 0.12);
   gem(headGroup, 0x69cfb4, 0, 0.025, 0.17 - neck, 0.077, 0.067, 0.082);
   for (const side of [-1, 1]) gem(headGroup, 0xa3ffe3, side * 0.049, 0.044, 0.086, 0.034, 0.041, 0.042);
-  box(headGroup, 0xe2e7bf, 0, 0, reach - 0.115, 0.022, 0.023, 0.23);
+  const lance = buildProboscis(0.26);
+  lance.group.position.z = reach - 0.26;
+  headGroup.add(lance.group);
   const tip = new T.Object3D();
   tip.position.z = reach;
   headGroup.add(tip);
@@ -122,7 +145,7 @@ export function buildMosquito() {
     bodyGroup.add(wing);
     return wing;
   });
-  return { bodyGroup, headGroup, wings, tip };
+  return { bodyGroup, headGroup, wings, tip, proboscisMesh: lance.proboscisMesh };
 }
 
 export function buildHelicopter() {

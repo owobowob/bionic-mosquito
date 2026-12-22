@@ -1,0 +1,50 @@
+.help-modal {
+  width: min(880px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  overflow: hidden;
+  color: #eef2f3;
+  border: 1px solid #7caaa772;
+  border-radius: 16px;
+  background: linear-gradient(150deg, #202d42f5, #141a28fa);
+  box-shadow: 0 20px 80px #050910ad;
+}
+
+.help-modal[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.help-modal::backdrop {
+  background: #080d19bc;
+}
+
+.help-header, .help-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px clamp(14px, 4vw, 28px);
+}
+
+.help-header { border-bottom: 1px solid #7caaa737; }
+.help-header h2 { margin: 0; font-size: clamp(21px, 4vw, 30px); }
+.help-close { padding: 3px 12px; font-size: 22px; }
+.help-footer { justify-content: center; border-top: 1px solid #7caaa737; }
+
+.help-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px clamp(14px, 4vw, 28px) 18px;
+  line-height: 1.6;
+}
+
+.help-scroll section + section { border-top: 1px solid #7caaa737; }
+.help-scroll h3 { color: #b8e7d6; margin: 14px 0 6px; }
+.help-scroll p { color: #d2dce6; margin: 0 0 10px; }
+.help-scroll table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+.help-scroll th, .help-scroll td { text-align: left; padding: 5px 8px; vertical-align: top; }
+.help-scroll thead { background: #a7d9c61d; }
+.help-scroll tbody th { width: 37%; color: #e7f4ee; }
+.help-scroll tr + tr { border-top: 1px solid #7caaa72a; }
